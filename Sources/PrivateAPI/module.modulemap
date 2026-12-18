@@ -1,0 +1,4 @@
+module PrivateAPI {
+    header "PrivateAPI.h"
+    export *
+}

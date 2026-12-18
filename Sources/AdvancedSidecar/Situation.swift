@@ -1,0 +1,60 @@
+import Foundation
+
+/// What is true at one moment.
+struct Situation: Equatable {
+    var iPads: [IPad] = []
+    /// The iPad that shows this Mac's screen.
+    var active: UUID?
+    /// The active iPad has been on USB during this session.
+    var cabled = false
+    /// An iPad to connect once, whatever the mode is.
+    var requested: UUID?
+    /// iPads to leave alone until they are plugged in again.
+    var paused: Set<UUID> = []
+    /// Failed attempts in a row since the iPad was plugged in.
+    var failures = 0
+
+    var plugged: Set<UUID> { Set(iPads.filter(\.onUSB).map(\.id)) }
+}
+
+enum Step: Equatable {
+    case wait
+    case connect(IPad)
+    case disconnect(UUID)
+}
+
+extension Preferences {
+    func step(in situation: Situation) -> Step {
+        if let active = situation.active {
+            let unplugged = situation.cabled && !situation.plugged.contains(active)
+            return situation.paused.contains(active) || (unplugged && mode == .usb) ? .disconnect(active) : .wait
+        }
+        if let requested = situation.iPads.first(where: { $0.id == situation.requested }) { return .connect(requested) }
+        guard mode != .manual else { return .wait }
+        let next = situation.iPads.first { $0.onUSB && (iPad == nil || iPad == $0.id) && !situation.paused.contains($0.id) }
+        return next.map(Step.connect) ?? .wait
+    }
+}
+
+extension Situation {
+    /// macOS opens an error window for every failed attempt, so a silent iPad gets only a few.
+    static let maximumFailures = 3
+
+    mutating func recordFailure(of iPad: UUID) {
+        failures += 1
+        if failures >= Self.maximumFailures { paused.insert(iPad) }
+    }
+
+    /// The same situation with the iPads and the session that Sidecar reports now.
+    func updated(iPads: [IPad], active: UUID?, pausesEndedSession: Bool) -> Situation {
+        var next = self
+        next.iPads = iPads
+        next.active = active
+        let isSameSession = active == self.active
+        next.cabled = active.map { next.plugged.contains($0) || (isSameSession && cabled) } ?? false
+        if let ended = self.active, active == nil, pausesEndedSession { next.paused.insert(ended) }
+        next.paused.formIntersection(next.plugged.union([active].compactMap { $0 }))
+        if next.plugged.isEmpty { next.failures = 0 }
+        return next
+    }
+}
