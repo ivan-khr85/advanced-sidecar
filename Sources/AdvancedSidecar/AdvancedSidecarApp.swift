@@ -13,14 +13,14 @@ struct AdvancedSidecarApp: App {
         MenuBarExtra {
             LinkMenu(link: link)
         } label: {
-            Image(systemName: symbol)
+            Image(nsImage: icon.image)
                 .onChange(of: openAtLogin, initial: true) { updateLoginItem() }
         }
     }
 
-    private var symbol: String {
-        if link.situation.active != nil { return "ipad.gen2.landscape.badge.play" }
-        return mode == .manual ? "ipad.gen2.landscape.slash" : "ipad.gen2.landscape"
+    private var icon: StatusIcon {
+        if link.situation.active != nil { return .display }
+        return mode == .manual ? .manual : .waiting
     }
 
     private func updateLoginItem() {

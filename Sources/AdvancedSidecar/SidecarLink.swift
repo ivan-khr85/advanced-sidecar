@@ -24,6 +24,7 @@ final class SidecarLink {
     private(set) var phase = Phase.idle
 
     @ObservationIgnored private let sidecar = Sidecar()
+    @ObservationIgnored private var unlocks: UnlockWatcher?
     @ObservationIgnored private var companion: CompanionDisplay?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "link")
@@ -43,6 +44,9 @@ final class SidecarLink {
         }
         RemoteRequest.connect.observe { [weak self] in self?.connect() }
         RemoteRequest.disconnect.observe { [weak self] in self?.disconnect() }
+        unlocks = UnlockWatcher { [weak self] name in
+            Task { @MainActor in self?.resume(name) }
+        }
         update()
     }
 
@@ -56,6 +60,7 @@ final class SidecarLink {
             return
         }
         situation.paused.remove(iPad.id)
+        situation.ended.remove(iPad.id)
         situation.failures = 0
         situation.requested = iPad.id
         work?.cancel()
@@ -66,6 +71,16 @@ final class SidecarLink {
         refresh()
         guard let active = situation.active else { return }
         situation.paused.insert(active)
+        update()
+    }
+
+    /// Whoever unlocks the iPad on the cable wants to see its display.
+    private func resume(_ name: String) {
+        refresh()
+        guard let iPad = situation.iPads.first(where: { $0.onUSB && $0.name == name }) else { return }
+        log.notice("Unlocked")
+        situation.ended.remove(iPad.id)
+        if situation.active == iPad.id { wakeScreen() }
         update()
     }
 
@@ -104,8 +119,11 @@ final class SidecarLink {
             pausesEndedSession: work == nil && !preferences.reconnect
         )
         guard next != situation else { return }
+        let isDisplayBack = next.isDisplayBack(since: situation)
         situation = next
         log.notice("Nearby: \(next.iPads.count), on USB: \(next.plugged.count), display on: \(next.active != nil)")
+        // Sidecar lets go of the iPad when the Mac's screen falls asleep, and comes back when it wakes up.
+        if isDisplayBack { wakeScreen() }
     }
 
     private func start(_ iPad: IPad) async {
@@ -178,5 +196,10 @@ final class SidecarLink {
     private func wakeScreen() {
         var assertion = IOPMAssertionID(kIOPMNullAssertionID)
         IOPMAssertionDeclareUserActivity("iPad connected" as CFString, kIOPMUserActiveLocal, &assertion)
+        Task {
+            // While it lasts, a screen that somebody puts to sleep wakes up again at once.
+            try? await Task.sleep(for: .seconds(5))
+            IOPMAssertionRelease(assertion)
+        }
     }
 }

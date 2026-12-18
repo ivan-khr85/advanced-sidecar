@@ -70,9 +70,10 @@ struct SituationTests {
     @Test func pausesAnEndedSessionUntilTheNextPlugIn() {
         let on = Situation().updated(iPads: [plugged], active: id, pausesEndedSession: true)
         let ended = on.updated(iPads: [plugged], active: nil, pausesEndedSession: true)
-        #expect(ended.paused == [id])
-        #expect(ended.updated(iPads: [wireless], active: nil, pausesEndedSession: true).paused.isEmpty)
-        #expect(on.updated(iPads: [plugged], active: nil, pausesEndedSession: false).paused.isEmpty)
+        #expect(ended.ended == [id])
+        #expect(Preferences().step(in: ended) == .wait)
+        #expect(ended.updated(iPads: [wireless], active: nil, pausesEndedSession: true).ended.isEmpty)
+        #expect(on.updated(iPads: [plugged], active: nil, pausesEndedSession: false).ended.isEmpty)
     }
 
     @Test func givesUpOnASilentIPadUntilTheNextPlugIn() {
@@ -91,10 +92,42 @@ struct SituationTests {
         #expect(unplugged == Situation(iPads: [wireless]))
     }
 
+    @Test func noticesThatTheDisplayIsPluggedInAgain() {
+        let away = Situation(iPads: [wireless], active: id, cabled: true)
+        let back = Situation(iPads: [plugged], active: id, cabled: true)
+        #expect(back.isDisplayBack(since: away))
+        #expect(!back.isDisplayBack(since: back))
+        #expect(!away.isDisplayBack(since: back))
+        #expect(!back.isDisplayBack(since: Situation(iPads: [wireless])))
+    }
+
     @Test func keepsAWirelessDisconnectPendingUntilTheSessionEnds() {
         let asked = Situation(iPads: [wireless], active: id, paused: [id])
         #expect(asked.updated(iPads: [wireless], active: id, pausesEndedSession: true).paused == [id])
         #expect(asked.updated(iPads: [wireless], active: nil, pausesEndedSession: false).paused.isEmpty)
+    }
+}
+
+struct LockTests {
+    /// What an iPad sent over USB when it was locked, woken up, unlocked and locked again.
+    @Test func tellsUnlockingFromLocking() {
+        let unlocks = unlocks([
+            ("lockstate", 0), ("lockcomplete", 0.001), ("hasBlankedScreen", 6.4), ("hasBlankedScreen", 32.8),
+            ("lockstate", 34.3), ("lockstate", 36.3), ("lockcomplete", 36.34),
+        ])
+        #expect(unlocks == [34.3])
+    }
+
+    /// Otherwise a Mac whose screen falls asleep would wake up again at once.
+    @Test func ignoresTheLockAtTheEndOfASession() {
+        #expect(unlocks([("lockcomplete", 0), ("lockstate", 0.1), ("lockstate", 5)]) == [5])
+    }
+
+    /// The seconds at which the events say that an iPad, unlocked at first, is unlocked again.
+    private func unlocks(_ events: [(name: String, seconds: Double)]) -> [Double] {
+        let start = ContinuousClock.now
+        var lock = Lock(isLocked: false)
+        return events.filter { lock.opens(on: "com.apple.springboard.\($0.name)", at: start + .seconds($0.seconds)) }.map(\.seconds)
     }
 }
 

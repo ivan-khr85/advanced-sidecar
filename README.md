@@ -1,6 +1,8 @@
+<img src="icon/AppIcon.svg" width="112" alt="">
+
 # Advanced Sidecar
 
-A macOS menu bar app that makes an iPad a Sidecar display when you plug it in over USB, and gives you the plain iPad back when you unplug it.
+Use an iPad as a monitor for your Mac over USB. Advanced Sidecar is a macOS menu bar app that starts Sidecar when you plug the iPad in, and gives you the plain iPad back when you unplug it. It works with a headless Mac mini too, without an HDMI dummy plug.
 
 ![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.png)
 
@@ -14,7 +16,9 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 | On USB, Then Stay on Wi-Fi | connects | stays connected over Wi-Fi |
 | Only When Asked | does nothing | stays connected over Wi-Fi |
 
-Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again.
+Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again. A session that you end on the iPad also comes back the next time you unlock the iPad on the cable.
+
+When the Mac's screen goes to sleep, the iPad is a plain iPad too. Unlock the iPad on the cable or plug it in again, and the Mac wakes up with it.
 
 <img src="docs/menu.png" width="310" alt="The menu: connection status, three modes, iPad and display choices">
 
@@ -22,7 +26,7 @@ The rest of the menu:
 
 - iPad: connect any iPad, or only the one you pick.
 - Use It As: where you arranged it in System Settings, the main display, or a mirror of the monitor.
-- Reconnect If Interrupted on USB: start again if the session ends while the cable is in. It is off by default, so a session you end on the iPad stays ended.
+- Reconnect If Interrupted on USB: start again if the session ends while the cable is in. It is off by default, so a session you end on the iPad stays ended until you lock and unlock the iPad.
 - Open at Login.
 
 ### Without a monitor
@@ -33,7 +37,7 @@ Sidecar closes a session when the iPad would be the only display. On a Mac witho
 
 You need macOS 15 or later and an iPad that supports Sidecar and uses the same Apple Account.
 
-Download the zip from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), unzip it, move Advanced Sidecar to Applications and open it. I have only tested it on macOS 27.3 with iPadOS 27.3, on Apple silicon.
+Download the dmg from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), open it, drag Advanced Sidecar to Applications and open it from there. I have only tested it on macOS 27.3 with iPadOS 27.3, on Apple silicon.
 
 Or build it yourself with Apple's Command Line Tools (`xcode-select --install`):
 
@@ -60,8 +64,6 @@ iPadOS has no button for this, but a shortcut can ask the Mac over SSH:
 4. Use the same command as the script. Copy Command for an iPad Shortcut in the menu copies it.
 
 I have tested the command over SSH from another computer, not the shortcut itself.
-
-There is no iPad app with a Connect button yet. If you would use one, open an issue and I'll write it.
 
 ## Scripts
 
@@ -94,9 +96,16 @@ xcrun devicectl device process terminate --device <UDID> --pid <PID> --kill
 
 The fix comes from [this thread](https://developer.apple.com/forums/thread/850713) on the Apple Developer Forums.
 
+## Ideas
+
+- A ready-made shortcut that starts the display from the iPad, without the SSH setup above.
+- An iPad app with a Connect button.
+
+Would you use one of them? [Open an issue](https://github.com/ivan-khr85/advanced-sidecar/issues) and I'll make it.
+
 ## Private APIs
 
-Sidecar has no public API. The app uses SidecarCore, the framework behind the Screen Mirroring menu, and virtual displays from CoreGraphics. All private declarations are in [PrivateAPI.h](Sources/PrivateAPI/PrivateAPI.h). A macOS update can break them; if the Sidecar calls are gone, the menu says that this version of macOS is not supported.
+Sidecar has no public API. The app uses SidecarCore, the framework behind the Screen Mirroring menu, virtual displays from CoreGraphics, and MobileDevice, with which Finder talks to an iPad on the cable. The iPad tells over it when it is unlocked. All private declarations are in [PrivateAPI.h](Sources/PrivateAPI/PrivateAPI.h). A macOS update can break them; if the Sidecar calls are gone, the menu says that this version of macOS is not supported.
 
 ## Similar projects
 

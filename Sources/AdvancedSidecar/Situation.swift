@@ -11,6 +11,8 @@ struct Situation: Equatable {
     var requested: UUID?
     /// iPads to leave alone until they are plugged in again.
     var paused: Set<UUID> = []
+    /// iPads that closed their session, to leave alone until they are plugged in again or unlocked.
+    var ended: Set<UUID> = []
     /// Failed attempts in a row since the iPad was plugged in.
     var failures = 0
 
@@ -31,7 +33,9 @@ extension Preferences {
         }
         if let requested = situation.iPads.first(where: { $0.id == situation.requested }) { return .connect(requested) }
         guard mode != .manual else { return .wait }
-        let next = situation.iPads.first { $0.onUSB && (iPad == nil || iPad == $0.id) && !situation.paused.contains($0.id) }
+        let next = situation.iPads.first {
+            $0.onUSB && (iPad == nil || iPad == $0.id) && !situation.paused.contains($0.id) && !situation.ended.contains($0.id)
+        }
         return next.map(Step.connect) ?? .wait
     }
 }
@@ -45,6 +49,12 @@ extension Situation {
         if failures >= Self.maximumFailures { paused.insert(iPad) }
     }
 
+    /// The iPad that should show this Mac's screen was just plugged in again.
+    func isDisplayBack(since previous: Situation) -> Bool {
+        guard let active, active == previous.active else { return false }
+        return plugged.subtracting(previous.plugged).contains(active)
+    }
+
     /// The same situation with the iPads and the session that Sidecar reports now.
     func updated(iPads: [IPad], active: UUID?, pausesEndedSession: Bool) -> Situation {
         var next = self
@@ -52,7 +62,8 @@ extension Situation {
         next.active = active
         let isSameSession = active == self.active
         next.cabled = active.map { next.plugged.contains($0) || (isSameSession && cabled) } ?? false
-        if let ended = self.active, active == nil, pausesEndedSession { next.paused.insert(ended) }
+        if let closed = self.active, active == nil, pausesEndedSession { next.ended.insert(closed) }
+        next.ended.formIntersection(next.plugged)
         next.paused.formIntersection(next.plugged.union([active].compactMap { $0 }))
         if next.plugged.isEmpty { next.failures = 0 }
         return next

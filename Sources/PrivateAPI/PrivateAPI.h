@@ -62,4 +62,32 @@ NS_SWIFT_UI_ACTOR
 - (void)disconnectFromDevice:(id)device completion:(void (^)(NSError *_Nullable error))completion;
 @end
 
+#pragma mark MobileDevice
+
+// The framework that Finder uses for an iPad on the cable. Its calls are looked up by name.
+
+typedef struct CF_BRIDGED_TYPE(id) AMDevice *AMDeviceRef;
+typedef struct AMDServiceConnection *AMDServiceConnectionRef;
+
+typedef struct {
+    AMDeviceRef device;
+    uint32_t message;
+} AMDeviceNotificationInfo;
+
+static const uint32_t AMDeviceNotificationAttached = 1;
+static const int32_t AMDeviceInterfaceUSB = 1;
+
+typedef void (*AMDeviceNotificationCallback)(const AMDeviceNotificationInfo *info, void *_Nullable context);
+typedef int32_t (*AMDeviceNotificationSubscribeCall)(AMDeviceNotificationCallback callback, uint32_t, uint32_t,
+                                                     void *_Nullable context, void *_Nullable *_Nonnull subscription);
+typedef int32_t (*AMDeviceCall)(AMDeviceRef device);
+typedef CFTypeRef _Nullable (*AMDeviceCopyValueCall)(AMDeviceRef device, CFStringRef _Nullable domain, CFStringRef key);
+typedef int32_t (*AMDeviceSecureStartServiceCall)(AMDeviceRef device, CFStringRef service, CFDictionaryRef _Nullable options,
+                                                  AMDServiceConnectionRef _Nullable *_Nonnull connection);
+typedef int32_t (*AMDServiceConnectionSendMessageCall)(AMDServiceConnectionRef connection, CFPropertyListRef message,
+                                                       CFPropertyListFormat format);
+typedef int32_t (*AMDServiceConnectionReceiveMessageCall)(AMDServiceConnectionRef connection,
+                                                          CFPropertyListRef _Nullable *_Nonnull message,
+                                                          CFPropertyListFormat *_Nullable format);
+
 NS_ASSUME_NONNULL_END

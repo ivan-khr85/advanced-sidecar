@@ -7,14 +7,16 @@ BUILD := $(shell plutil -extract CFBundleVersion raw Info.plist)
 TEAM := 8LL664FYD7
 ARCHIVE := build/Advanced Sidecar.xcarchive
 ZIP := build/AdvancedSidecar-$(VERSION).zip
+DMG := build/AdvancedSidecar-$(VERSION).dmg
 
-.PHONY: app install test archive dist clean
+.PHONY: app install test archive dist dmg clean
 
 app:
 	swift build -c release $(ARCHS)
 	rm -rf "$(APP)"
-	mkdir -p "$(APP)/Contents/MacOS"
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp Info.plist "$(APP)/Contents/"
+	cp icon/AppIcon.icns "$(APP)/Contents/Resources/"
 	cp "$$(swift build -c release $(ARCHS) --show-bin-path)/AdvancedSidecar" "$(APP)/Contents/MacOS/"
 	codesign --force --options runtime --sign - "$(APP)"
 
@@ -41,7 +43,7 @@ archive: app
 		"Architectures": ["arm64", "x86_64"], "CFBundleIdentifier": "io.github.ivan-khr85.advanced-sidecar", \
 		"CFBundleShortVersionString": "$(VERSION)", "CFBundleVersion": "$(BUILD)", "Team": "$(TEAM)"}' "$(ARCHIVE)/Info.plist"
 
-# The signed and notarized zip for a GitHub release.
+# The signed and notarized app for a GitHub release, as a disk image and a zip.
 dist: archive
 	rm -rf build/notarized "$(ZIP)" build/SHA256SUMS build/export.plist
 	plutil -create xml1 build/export.plist
@@ -57,7 +59,18 @@ dist: archive
 	done
 	xcrun stapler validate "build/notarized/Advanced Sidecar.app"
 	ditto -c -k --keepParent "build/notarized/Advanced Sidecar.app" "$(ZIP)"
-	cd build && shasum -a 256 "$(notdir $(ZIP))" > SHA256SUMS
+	$(MAKE) dmg
+	cd build && shasum -a 256 "$(notdir $(DMG))" "$(notdir $(ZIP))" > SHA256SUMS
+
+# hdiutil create is deprecated in macOS 27, but its successor, diskutil image create, leaves .DS_Store out.
+dmg:
+	rm -rf build/dmg "$(DMG)"
+	mkdir -p build/dmg
+	ditto "build/notarized/Advanced Sidecar.app" "build/dmg/Advanced Sidecar.app"
+	ln -s /Applications build/dmg/Applications
+	cp dmg/background.tiff build/dmg/.background.tiff
+	cp dmg/DS_Store build/dmg/.DS_Store
+	hdiutil create -volname "Advanced Sidecar" -srcfolder build/dmg -fs HFS+ -format UDZO "$(DMG)"
 
 clean:
 	rm -rf .build build
