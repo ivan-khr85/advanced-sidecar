@@ -8,8 +8,6 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 
 ## Modes
 
-<img src="docs/menu.png" width="320" align="right" alt="The menu: connection status, three modes, iPad and display choices">
-
 | Mode | When you plug in | When you unplug |
 | --- | --- | --- |
 | While It Is on USB (default) | connects | disconnects in about 3 seconds |
@@ -17,6 +15,8 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 | Only When Asked | does nothing | stays connected over Wi-Fi |
 
 Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again.
+
+<img src="docs/menu.png" width="310" alt="The menu: connection status, three modes, iPad and display choices">
 
 The rest of the menu:
 
