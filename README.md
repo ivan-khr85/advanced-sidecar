@@ -4,7 +4,7 @@
 
 Use an iPad as a monitor for your Mac over USB. Advanced Sidecar is a macOS menu bar app that starts Sidecar when you plug the iPad in, and gives you the plain iPad back when you unplug it. It works with a headless Mac mini too, without an HDMI dummy plug.
 
-![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.png)
+![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.jpg)
 
 macOS can reconnect Sidecar by itself, but none of its settings depend on the cable. I needed that for a Mac without a monitor: on USB the iPad is its screen, off USB the same iPad is a test device for development builds.
 
@@ -27,17 +27,39 @@ The rest of the menu:
 - iPad: connect any iPad, or only the one you pick.
 - Use It As: where you arranged it in System Settings, the main display, or a mirror of the monitor.
 - Reconnect If Interrupted on USB: start again if the session ends while the cable is in. It is off by default, so a session you end on the iPad stays ended until you lock and unlock the iPad.
+- Unlock the Mac with the iPad: one Face ID for both, see below.
 - Open at Login.
 
 ### Without a monitor
 
 Sidecar closes a session when the iPad would be the only display. On a Mac without a monitor the app adds an invisible second display for as long as the session lasts, and the iPad becomes the main one. It also connects while the Mac is locked or its screen is asleep.
 
+### Unlock the Mac with the iPad
+
+Unlock the iPad on the cable, and the Mac it is a display of unlocks too. This is off by default, because from then on whoever can unlock the iPad, with Face ID, Touch ID or just the passcode, can also unlock the Mac.
+
+To turn it on, plug in the iPad, choose Unlock the Mac with the iPad in the menu and enter your Mac password. Then allow the app to type, in Privacy & Security settings:
+
+- macOS 27.3 and later: click +, choose Advanced Sidecar and then Override System Protections.
+- Earlier versions: switch Advanced Sidecar on in the list.
+
+If you skipped this step, Allow It in Privacy & Security Settings… in the menu takes you there again.
+
+An app with this permission can control the whole Mac, and macOS 27.3 warns you about that at length. Advanced Sidecar uses it only to type your password on the lock screen. There is no smaller permission that works: since 27.3 System Settings lets you choose single apps, even loginwindow, which shows the lock screen, but macOS then refuses the keys.
+
+Good to know:
+
+- macOS has no call that unlocks it, so the app types your password on the lock screen. The password stays in your login keychain; turning this off deletes it.
+- It works only with the iPad you turned it on with, only on the cable, and only if that iPad has a passcode.
+- Unlock the iPad after you plug it in. One that is already unlocked only brings the display back, and so does one that was locked for more than an hour, because iPadOS lets the Mac see it only after you unlock it. Then lock the iPad and unlock it again.
+- After a restart or a logout you type the password yourself, because the app isn't running yet.
+- When you change your Mac password, turn this on again. The same goes for every new build if you build the app yourself, because macOS takes it for another app.
+
 ## Install
 
-You need macOS 15 or later and an iPad that supports Sidecar and uses the same Apple Account.
+You need a Mac with Apple silicon and macOS 26 or later, and an iPad that supports Sidecar and uses the same Apple Account. For macOS 15 or an Intel Mac there is [version 0.1.1](https://github.com/ivan-khr85/advanced-sidecar/releases/tag/v0.1.1).
 
-Download the dmg from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), open it, drag Advanced Sidecar to Applications and open it from there. I have only tested it on macOS 27.3 with iPadOS 27.3, on Apple silicon.
+Download the dmg from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), open it, drag Advanced Sidecar to Applications and open it from there. I have used it with an iPad only on macOS 27.3 and iPadOS 27.3. On macOS 26.6 I have tested it in a virtual machine [with a fake iPad](Tests/FakeIPad/README.md).
 
 Or build it yourself with Apple's Command Line Tools (`xcode-select --install`):
 
@@ -47,7 +69,7 @@ cd advanced-sidecar
 make install
 ```
 
-To remove it, turn off Open at Login, quit the app and delete it from `/Applications`.
+To remove it, turn off Unlock the Mac with the iPad and Open at Login, quit the app and delete it from `/Applications`.
 
 ## Start it from the iPad
 
@@ -115,4 +137,4 @@ Sidecar has no public API. The app uses SidecarCore, the framework behind the Sc
 
 ## License
 
-[MIT](LICENSE)
+[MIT with the Commons Clause](LICENSE): you may use the app, at work too, change it and share it, but not sell it. Versions 0.1.0 and 0.1.1 stay under the MIT License alone.

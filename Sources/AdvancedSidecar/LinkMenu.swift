@@ -41,6 +41,11 @@ struct LinkMenu: View {
             Text("Mirror of the Monitor").tag(Arrangement.mirror)
         }
         Toggle("Reconnect If Interrupted on USB", isOn: $reconnect)
+        Toggle("Unlock the Mac with the iPad", isOn: unlocksMac)
+            .disabled(!link.unlocksMac && link.situation.plugged.isEmpty)
+        if link.unlocksMac, !link.mayType {
+            Button("Allow It in Privacy & Security Settings…") { Task { await link.allowTyping() } }
+        }
         Divider()
         Button("Copy Command for an iPad Shortcut") {
             NSPasteboard.general.clearContents()
@@ -53,6 +58,10 @@ struct LinkMenu: View {
                 NSApplication.shared.terminate(nil)
             }
         }
+    }
+
+    private var unlocksMac: Binding<Bool> {
+        Binding { link.unlocksMac } set: { $0 ? link.startUnlockingMac() : link.stopUnlockingMac() }
     }
 
     private var status: String {

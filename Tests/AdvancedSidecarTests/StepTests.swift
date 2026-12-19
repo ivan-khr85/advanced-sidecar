@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import AdvancedSidecar
@@ -52,6 +53,35 @@ struct StepTests {
     @Test func leavesAWirelessSessionAlone() {
         #expect(Preferences(mode: .usb).step(in: Situation(iPads: [wireless], active: wireless.id)) == .wait)
     }
+
+    @Test(arguments: Mode.allCases)
+    func unlocksTheMacOnlyWithTheIPadThatIsItsDisplay(mode: Mode) {
+        let preferences = Preferences(mode: mode)
+        let display = Situation(iPads: [plugged], active: plugged.id, cabled: true)
+        #expect(preferences.step(in: display) == .wait)
+        #expect(preferences.step(in: display.opened(by: plugged.id)) == .unlockMac)
+        #expect(preferences.step(in: display.opened(by: UUID())) == .wait)
+    }
+
+    @Test func showsTheMacBeforeUnlockingIt() {
+        let situation = Situation(iPads: [plugged]).opened(by: plugged.id)
+        #expect(Preferences().step(in: situation) == .connect(plugged))
+        #expect(Preferences(mode: .manual).step(in: situation) == .wait)
+        #expect(Preferences(iPad: UUID()).step(in: situation) == .wait)
+    }
+
+    @Test func disconnectsInsteadOfUnlockingTheMac() {
+        let situation = Situation(iPads: [plugged], active: plugged.id, cabled: true, paused: [plugged.id])
+        #expect(Preferences().step(in: situation.opened(by: plugged.id)) == .disconnect(plugged.id))
+    }
+}
+
+private extension Situation {
+    func opened(by iPad: UUID) -> Situation {
+        var next = self
+        next.opener = iPad
+        return next
+    }
 }
 
 struct SituationTests {
@@ -101,6 +131,13 @@ struct SituationTests {
         #expect(!back.isDisplayBack(since: Situation(iPads: [wireless])))
     }
 
+    @Test func letsAnIPadUnlockTheMacOnlyOnItsCable() {
+        let opening = Situation(iPads: [plugged], active: id, cabled: true, opener: id)
+        #expect(opening.updated(iPads: [plugged], active: id, pausesEndedSession: true).opener == id)
+        #expect(opening.updated(iPads: [wireless], active: id, pausesEndedSession: true).opener == nil)
+        #expect(opening.updated(iPads: [], active: nil, pausesEndedSession: true).opener == nil)
+    }
+
     @Test func keepsAWirelessDisconnectPendingUntilTheSessionEnds() {
         let asked = Situation(iPads: [wireless], active: id, paused: [id])
         #expect(asked.updated(iPads: [wireless], active: id, pausesEndedSession: true).paused == [id])
@@ -128,6 +165,70 @@ struct LockTests {
         let start = ContinuousClock.now
         var lock = Lock(isLocked: false)
         return events.filter { lock.opens(on: "com.apple.springboard.\($0.name)", at: start + .seconds($0.seconds)) }.map(\.seconds)
+    }
+}
+
+struct PasscodeTests {
+    @Test func countsAnUnlockingOnce() {
+        #expect(unlocks(after: true, stillNeeded: [false, false]) == [true, false])
+        var passcode = Passcode(isNeeded: false)
+        passcode.update(isNeeded: true)
+        passcode.update(isNeeded: false)
+        let isGiven = passcode.wasGiven(isStillNeeded: false)
+        #expect(isGiven)
+    }
+
+    @Test func doesNotCountAnIPadWithoutAPasscode() {
+        #expect(unlocks(after: false, stillNeeded: [false]) == [false])
+    }
+
+    /// Any app on the iPad can send the event while the iPad is still locked.
+    @Test func doesNotTrustTheEventAlone() {
+        #expect(unlocks(after: true, stillNeeded: [true, nil, false]) == [false, false, true])
+    }
+
+    private func unlocks(after isNeeded: Bool, stillNeeded: [Bool?]) -> [Bool] {
+        var passcode = Passcode(isNeeded: isNeeded)
+        return stillNeeded.map { passcode.wasGiven(isStillNeeded: $0) }
+    }
+}
+
+struct LockScreenTests {
+    @Test func typesThePasswordAndReturn() {
+        let keys = typed("пА🙂1", keysBeforeTheScreenOpens: .max)
+        #expect(keys == [.character("п"), .character("А"), .character("🙂"), .character("1"), .return])
+    }
+
+    @Test func stopsTypingWhenTheLockScreenIsGone() {
+        #expect(typed("secret", keysBeforeTheScreenOpens: 2) == [.character("s"), .character("e")])
+        #expect(typed("secret", keysBeforeTheScreenOpens: 0).isEmpty)
+    }
+
+    @Test(arguments: ["a", "Я", "€", "é", "🙂"])
+    func typesAnyCharacterOnAnyKeyboardLayout(character: Character) {
+        let events = Key.character(character).events
+        #expect(events.map(\.type) == [.keyDown, .keyUp])
+        #expect(events.allSatisfy { $0.flags.isEmpty && text(of: $0) == String(character) })
+    }
+
+    @Test func showsThePasswordFieldWithoutTypingAnything() {
+        let events = Key.shift.events
+        #expect(events.map(\.type) == [.flagsChanged, .flagsChanged])
+        #expect(events.map(\.flags) == [.maskShift, []])
+        #expect(events.allSatisfy { text(of: $0).isEmpty })
+    }
+
+    private func typed(_ password: String, keysBeforeTheScreenOpens limit: Int) -> [Key] {
+        var keys: [Key] = []
+        LockScreen.type(password, while: { keys.count < limit }) { keys.append($0) }
+        return keys
+    }
+
+    private func text(of event: CGEvent) -> String {
+        var length = 0
+        var units = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(maxStringLength: units.count, actualStringLength: &length, unicodeString: &units)
+        return String(decoding: units.prefix(length), as: UTF16.self)
     }
 }
 
