@@ -28,16 +28,44 @@ struct Lock {
     }
 }
 
+/// Follows whether an iPad can be unlocked only with its passcode or Face ID.
+struct Passcode {
+    private(set) var isNeeded: Bool
+
+    /// An iPad turns this on some time after its screen is locked, and never without a passcode.
+    mutating func update(isNeeded: Bool) {
+        if isNeeded { self.isNeeded = true }
+    }
+
+    /// Any app on the iPad could send the event of an unlocking, so the iPad itself has to say that it is open.
+    mutating func wasGiven(isStillNeeded: Bool?) -> Bool {
+        guard isNeeded, isStillNeeded == false else { return false }
+        isNeeded = false
+        return true
+    }
+}
+
+/// An iPad on the cable that has just been unlocked.
+struct UnlockedIPad: Sendable {
+    let name: String
+    /// Two iPads can have the same name, but not the same ID.
+    let hardwareID: String
+    let byPasscode: Bool
+}
+
 extension AMDevice: @unchecked @retroactive Sendable {}
 
 /// Tells when an iPad on the cable is unlocked. Sidecar hears about it over Bluetooth, which a Mac hardly
 /// listens to while its screen is asleep, so this asks the iPad over USB, the way Finder does.
 final class UnlockWatcher: Sendable {
     private let calls: Calls
-    private let onUnlock: @Sendable (_ name: String) -> Void
+    private let onUnlock: @Sendable (UnlockedIPad) -> Void
+    private let hardwareIDs = OSAllocatedUnfairLock(initialState: [String: Set<String>]())
+    /// Whether an iPad is locked, by hardware ID, for as long as it is on the cable.
+    private let locks = OSAllocatedUnfairLock(initialState: [String: Bool]())
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "unlock")
 
-    init?(onUnlock: @escaping @Sendable (_ name: String) -> Void) {
+    init?(onUnlock: @escaping @Sendable (UnlockedIPad) -> Void) {
         guard let calls = Calls() else { return nil }
         self.calls = calls
         self.onUnlock = onUnlock
@@ -51,23 +79,65 @@ final class UnlockWatcher: Sendable {
         }, 0, 0, context, &subscription)
     }
 
+    /// The ID of the iPad with this name, unless two of them have been on the cable.
+    func hardwareID(of name: String) -> String? {
+        let found = hardwareIDs.withLock { $0[name] ?? [] }
+        return found.count == 1 ? found.first : nil
+    }
+
+    /// Every iPad with this name on the cable has said that it is locked.
+    func isLocked(_ name: String) -> Bool {
+        let found = hardwareIDs.withLock { $0[name] ?? [] }
+        let answers = locks.withLock { locks in found.compactMap { locks[$0] } }
+        return !answers.isEmpty && !answers.contains(false)
+    }
+
     private func attached(_ device: AMDevice) {
         guard calls.interface(device) == AMDeviceInterfaceUSB else { return }
         Thread.detachNewThread { self.follow(device) }
     }
 
     private func follow(_ device: AMDevice) {
+        // Whoever plugs an iPad in often unlocks it at once, so this is the first question.
+        let wasLocked = needsPasscode(device) ?? false
         guard value("DeviceClass", of: device) as? String == "iPad",
               let name = value("DeviceName", of: device) as? String,
+              let hardwareID = value("UniqueDeviceID", of: device) as? String,
               let events = lockEvents(of: device)
         else {
             log.notice("Can't tell when this device on USB is unlocked")
             return
         }
-        log.notice("Waiting for the iPad on USB to be unlocked")
-        var lock = Lock(isLocked: value("PasswordProtected", of: device) as? Bool ?? false)
+        hardwareIDs.withLock { _ = $0[name, default: []].insert(hardwareID) }
+        let isLocked = needsPasscode(device) ?? wasLocked
+        log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked)")
+        locks.withLock { $0[hardwareID] = isLocked }
+        defer { locks.withLock { $0[hardwareID] = nil } }
+        if wasLocked, !isLocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: true)) }
+        let passcode = OSAllocatedUnfairLock(initialState: Passcode(isNeeded: isLocked))
+        var lock = Lock(isLocked: isLocked)
         while let event = nextEvent(from: events) {
-            if lock.opens(on: event) { onUnlock(name) }
+            let isOpened = lock.opens(on: event)
+            let isLocked = lock.isLocked
+            locks.withLock { $0[hardwareID] = isLocked }
+            if event == Lock.closed { Thread.detachNewThread { self.await(passcode, of: device) } }
+            guard isOpened else { continue }
+            let isStillNeeded = needsPasscode(device)
+            let byPasscode = passcode.withLock { $0.wasGiven(isStillNeeded: isStillNeeded) }
+            onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: byPasscode))
+        }
+    }
+
+    private func needsPasscode(_ device: AMDevice) -> Bool? {
+        value("PasswordProtected", of: device) as? Bool
+    }
+
+    private func await(_ passcode: OSAllocatedUnfairLock<Passcode>, of device: AMDevice) {
+        for _ in 0..<15 {
+            let isNeeded = needsPasscode(device) ?? false
+            passcode.withLock { $0.update(isNeeded: isNeeded) }
+            if isNeeded { return }
+            Thread.sleep(forTimeInterval: 1)
         }
     }
 
@@ -96,6 +166,9 @@ final class UnlockWatcher: Sendable {
 
     @discardableResult
     private func withSession<T>(on device: AMDevice, _ body: () -> T?) -> T? {
+        // An iPad takes one session at a time, and two threads ask for it.
+        objc_sync_enter(device)
+        defer { objc_sync_exit(device) }
         guard calls.connect(device) == 0 else { return nil }
         defer { _ = calls.disconnect(device) }
         guard calls.startSession(device) == 0 else { return nil }

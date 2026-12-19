@@ -15,6 +15,8 @@ struct Situation: Equatable {
     var ended: Set<UUID> = []
     /// Failed attempts in a row since the iPad was plugged in.
     var failures = 0
+    /// An iPad that its owner has just unlocked, and that unlocks this Mac as soon as it is its display.
+    var opener: UUID?
 
     var plugged: Set<UUID> { Set(iPads.filter(\.onUSB).map(\.id)) }
 }
@@ -23,18 +25,22 @@ enum Step: Equatable {
     case wait
     case connect(IPad)
     case disconnect(UUID)
+    case unlockMac
 }
 
 extension Preferences {
     func step(in situation: Situation) -> Step {
         if let active = situation.active {
             let unplugged = situation.cabled && !situation.plugged.contains(active)
-            return situation.paused.contains(active) || (unplugged && mode == .usb) ? .disconnect(active) : .wait
+            if situation.paused.contains(active) || (unplugged && mode == .usb) { return .disconnect(active) }
+            return situation.opener == active ? .unlockMac : .wait
         }
         if let requested = situation.iPads.first(where: { $0.id == situation.requested }) { return .connect(requested) }
         guard mode != .manual else { return .wait }
         let next = situation.iPads.first {
-            $0.onUSB && (iPad == nil || iPad == $0.id) && !situation.paused.contains($0.id) && !situation.ended.contains($0.id)
+            // Sidecar can't start on a locked iPad, and macOS opens an error window for the attempt.
+            $0.onUSB && !$0.isLocked && (iPad == nil || iPad == $0.id)
+                && !situation.paused.contains($0.id) && !situation.ended.contains($0.id)
         }
         return next.map(Step.connect) ?? .wait
     }
@@ -66,6 +72,7 @@ extension Situation {
         next.ended.formIntersection(next.plugged)
         next.paused.formIntersection(next.plugged.union([active].compactMap { $0 }))
         if next.plugged.isEmpty { next.failures = 0 }
+        if let opener, !next.plugged.contains(opener) { next.opener = nil }
         return next
     }
 }

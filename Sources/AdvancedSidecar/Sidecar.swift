@@ -6,6 +6,8 @@ struct IPad: Equatable, Identifiable {
     let id: UUID
     let name: String
     let onUSB: Bool
+    /// Known only on the cable.
+    var isLocked = false
 }
 
 @MainActor

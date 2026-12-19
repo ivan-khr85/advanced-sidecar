@@ -41,6 +41,11 @@ struct LinkMenu: View {
             Text("Mirror of the Monitor").tag(Arrangement.mirror)
         }
         Toggle("Reconnect If Interrupted on USB", isOn: $reconnect)
+        Toggle("Unlock the Mac with the iPad", isOn: unlocksMac)
+            .disabled(!link.unlocksMac && link.situation.plugged.isEmpty)
+        if link.unlocksMac, !link.mayType {
+            Button("Allow It in Privacy & Security Settings…") { Task { await link.allowTyping() } }
+        }
         Divider()
         Button("Copy Command for an iPad Shortcut") {
             NSPasteboard.general.clearContents()
@@ -55,6 +60,10 @@ struct LinkMenu: View {
         }
     }
 
+    private var unlocksMac: Binding<Bool> {
+        Binding { link.unlocksMac } set: { $0 ? link.startUnlockingMac() : link.stopUnlockingMac() }
+    }
+
     private var status: String {
         guard link.isSupported else { return "This version of macOS is not supported" }
         if let active = link.situation.active { return "\(name(of: active.uuidString) ?? "iPad") is a display" }
@@ -62,6 +71,7 @@ struct LinkMenu: View {
         case .connecting: return "Connecting…"
         case .failed(let reason): return reason
         case .idle where mode == .manual: return iPads.isEmpty ? "No iPad nearby" : "Ready to connect"
+        case .idle where iPads.contains { $0.isLocked && !link.situation.paused.contains($0.id) }: return "Unlock the iPad to connect it"
         case .idle: return link.situation.plugged.isEmpty ? "Waiting for an iPad on USB" : "On USB, not connected"
         }
     }

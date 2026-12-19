@@ -2,6 +2,7 @@
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -89,5 +90,19 @@ typedef int32_t (*AMDServiceConnectionSendMessageCall)(AMDServiceConnectionRef c
 typedef int32_t (*AMDServiceConnectionReceiveMessageCall)(AMDServiceConnectionRef connection,
                                                           CFPropertyListRef _Nullable *_Nonnull message,
                                                           CFPropertyListFormat *_Nullable format);
+
+#pragma mark Lock screen
+
+// A property of the IORegistry root, true while the lock screen is up.
+static NSString *const IOConsoleLockedKey = @"IOConsoleLocked";
+
+// Makes the Keychain refuse instead of opening a window. It is deprecated, but the login keychain ignores
+// LAContext.interactionNotAllowed, which should replace it.
+static inline void KeychainNeverAsks(void) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    SecKeychainSetUserInteractionAllowed(false);
+#pragma clang diagnostic pop
+}
 
 NS_ASSUME_NONNULL_END

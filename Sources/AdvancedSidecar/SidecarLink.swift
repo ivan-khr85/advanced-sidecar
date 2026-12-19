@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import IOKit.pwr_mgt
 import Observation
 import OSLog
@@ -16,12 +16,22 @@ final class SidecarLink {
         let errorDescription: String?
         static let noCompanion = LinkError(errorDescription: "macOS refused the display that Sidecar needs beside the iPad")
         static let closedAtOnce = LinkError(errorDescription: "Sidecar closed the session at once")
+        static let noAccess = LinkError(errorDescription: "the app isn't allowed to type in Privacy & Security settings")
+        static let noPassword = LinkError(errorDescription: "the keychain didn't give the password")
+        static let oldPassword = LinkError(errorDescription: "the saved password is no longer right")
+        static let noLockScreen = LinkError(errorDescription: "the lock screen didn't take the keyboard")
+        /// Also when the user took the permission away, which macOS tells an app only after a restart.
+        static let stillLocked = LinkError(errorDescription: "the lock screen didn't take the password, or the app is no longer allowed to type")
     }
 
     private static let retryDelay = Duration.seconds(10)
 
     private(set) var situation = Situation()
     private(set) var phase = Phase.idle
+    /// The iPad on the cable unlocks this Mac too.
+    private(set) var unlocksMac = MacPassword.saved != nil
+    /// Known only while the iPad unlocks this Mac.
+    private(set) var mayType = false
 
     @ObservationIgnored private let sidecar = Sidecar()
     @ObservationIgnored private var unlocks: UnlockWatcher?
@@ -37,15 +47,19 @@ final class SidecarLink {
             log.error("Sidecar is missing or has changed in this version of macOS")
             return
         }
-        for name in Sidecar.changeNotifications + [UserDefaults.didChangeNotification] {
+        for name in Sidecar.changeNotifications + [UserDefaults.didChangeNotification, NSMenu.didBeginTrackingNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.update() }
             }
         }
         RemoteRequest.connect.observe { [weak self] in self?.connect() }
         RemoteRequest.disconnect.observe { [weak self] in self?.disconnect() }
-        unlocks = UnlockWatcher { [weak self] name in
-            Task { @MainActor in self?.resume(name) }
+        unlocks = UnlockWatcher { [weak self] iPad in
+            Task { @MainActor in await self?.resume(iPad) }
+        }
+        // An unlocked iPad opens the Mac that is locked now, not one that is locked again later.
+        DistributedNotificationCenter.default().addObserver(forName: LockScreen.opened, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.situation.opener = nil }
         }
         update()
     }
@@ -74,13 +88,87 @@ final class SidecarLink {
         update()
     }
 
-    /// Whoever unlocks the iPad on the cable wants to see its display.
-    private func resume(_ name: String) {
+    /// Lets the iPad on the cable unlock this Mac, after its user has entered the password.
+    func startUnlockingMac() {
         refresh()
-        guard let iPad = situation.iPads.first(where: { $0.onUSB && $0.name == name }) else { return }
-        log.notice("Unlocked")
+        guard let iPad = situation.iPads.first(where: { $0.onUSB && (preferences.iPad == nil || preferences.iPad == $0.id) }),
+              let hardwareID = unlocks?.hardwareID(of: iPad.name)
+        else {
+            SystemDialog.tell("This Mac doesn't know the iPad yet", "Unlock the iPad, plug it in again and tap Trust if it asks.")
+            return
+        }
+        Task {
+            do {
+                guard let password = await askPassword(for: iPad, hardwareID) else { return }
+                try password.save()
+                unlocksMac = true
+                LockScreen.askToType()
+                refresh()
+                if #available(macOS 27.3, *), !mayType { await allowTyping() }
+            } catch {
+                SystemDialog.tell("The password was not saved", error.localizedDescription)
+            }
+        }
+    }
+
+    /// Since 27.3 macOS doesn't ask for this permission, and the app isn't on the list until the user adds it.
+    func allowTyping() async {
+        if #available(macOS 27.3, *) {
+            let steps = """
+                In the list that opens, click +, choose Advanced Sidecar and then Override System Protections.
+
+                This permission lets an app control the whole Mac. Advanced Sidecar uses it only to type your password \
+                on the lock screen.
+                """
+            guard await SystemDialog.confirm("Allow Advanced Sidecar to type your password", steps, "Open System Settings") else { return }
+        }
+        LockScreen.openSettings()
+    }
+
+    private func askPassword(for iPad: IPad, _ hardwareID: String) async -> MacPassword? {
+        let explanation = """
+            Enter your password for this Mac. Advanced Sidecar keeps it in your keychain and types it on the lock screen \
+            when you unlock this iPad on its cable.
+
+            Anyone who can unlock the iPad will be able to unlock the Mac.
+            """
+        var message = explanation
+        while let value = await SystemDialog.askPassword("Unlock this Mac with “\(iPad.name)”?", message) {
+            let password = MacPassword(iPad: hardwareID, value: value)
+            if await password.isAccepted() { return password }
+            message = "This password is wrong. Try again.\n\n" + explanation
+        }
+        return nil
+    }
+
+    func stopUnlockingMac() {
+        MacPassword.forget()
+        unlocksMac = false
+    }
+
+    /// Whoever unlocks the iPad on the cable wants to see its display.
+    private func resume(_ unlocked: UnlockedIPad) async {
+        log.notice("Unlocked, with its passcode: \(unlocked.byPasscode)")
+        var isMacLocked = LockScreen.isUp
+        // Sidecar notices the cable up to two seconds after the iPad can be asked over USB.
+        let isSeen = await waitUntil {
+            isMacLocked = isMacLocked && LockScreen.isUp
+            return plugged(unlocked.name) != nil
+        }
+        guard isSeen, let iPad = plugged(unlocked.name) else {
+            log.notice("Sidecar doesn't see the unlocked iPad on USB")
+            return
+        }
+        refresh()
         situation.ended.remove(iPad.id)
+        if unlocksMac, isMacLocked {
+            let isAllowed = MacPassword.saved?.iPad == unlocked.hardwareID
+            log.notice("The Mac is locked, this iPad may unlock it: \(isAllowed)")
+            if isAllowed, unlocked.byPasscode { situation.opener = iPad.id }
+        }
         if situation.active == iPad.id { wakeScreen() }
+        // The last attempt failed perhaps only because the iPad was locked.
+        if case .failed = phase { work?.cancel() }
         update()
     }
 
@@ -95,11 +183,14 @@ final class SidecarLink {
         guard work == nil else { return }
         switch preferences.step(in: situation) {
         case .wait:
+            situation.opener = nil
             if situation.active == nil { companion = nil }
         case .connect(let iPad):
             run { await self.start(iPad) }
         case .disconnect(let id):
             run { await self.end(id) }
+        case .unlockMac:
+            run { await self.unlockMac() }
         }
     }
 
@@ -112,16 +203,22 @@ final class SidecarLink {
     }
 
     private func refresh() {
+        if unlocksMac { mayType = LockScreen.mayType }
         guard let sidecar else { return }
         let next = situation.updated(
-            iPads: sidecar.iPads,
+            iPads: sidecar.iPads.map {
+                var iPad = $0
+                iPad.isLocked = iPad.onUSB && unlocks?.isLocked(iPad.name) == true
+                return iPad
+            },
             active: sidecar.active,
             pausesEndedSession: work == nil && !preferences.reconnect
         )
         guard next != situation else { return }
         let isDisplayBack = next.isDisplayBack(since: situation)
         situation = next
-        log.notice("Nearby: \(next.iPads.count), on USB: \(next.plugged.count), display on: \(next.active != nil)")
+        let locked = next.iPads.filter(\.isLocked).count
+        log.notice("Nearby: \(next.iPads.count), on USB: \(next.plugged.count), locked: \(locked), display on: \(next.active != nil)")
         // Sidecar lets go of the iPad when the Mac's screen falls asleep, and comes back when it wakes up.
         if isDisplayBack { wakeScreen() }
     }
@@ -177,8 +274,52 @@ final class SidecarLink {
         }
     }
 
+    /// Types the password once. If macOS doesn't take it, the lock screen waits for the user as always.
+    private func unlockMac() async {
+        situation.opener = nil
+        do {
+            try await typePassword()
+            log.notice("Mac unlocked")
+        } catch {
+            log.error("Mac not unlocked: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func typePassword() async throws {
+        guard let password = MacPassword.saved else { throw LinkError.noPassword }
+        guard await password.isAccepted() else {
+            stopUnlockingMac()
+            throw LinkError.oldPassword
+        }
+        guard let process = await readyLockScreen() else {
+            guard LockScreen.isUp else { return }
+            throw LinkError.noLockScreen
+        }
+        LockScreen.type(password.value, into: process)
+        // macOS drops the keys of an app that isn't allowed to type, so only now it is certain.
+        guard await waitUntil({ !LockScreen.isUp }) else { throw LockScreen.mayType ? LinkError.stillLocked : LinkError.noAccess }
+    }
+
+    private func readyLockScreen() async -> pid_t? {
+        // A lock screen that nobody uses soon turns the display off, perhaps just now.
+        for _ in 0..<3 {
+            wakeScreen()
+            // Whoever opens the Mac in the meantime may lock it again, and then it has to stay locked.
+            guard await waitUntil({ LockScreen.process != nil || !LockScreen.isUp }), LockScreen.isUp else { return nil }
+            LockScreen.showPasswordField()
+            // It takes a moment to appear.
+            try? await Task.sleep(for: .milliseconds(500))
+            if let process = LockScreen.process { return process }
+        }
+        return nil
+    }
+
     private func isPlugged(_ id: UUID) -> Bool {
         sidecar?.iPads.contains { $0.id == id && $0.onUSB } ?? false
+    }
+
+    private func plugged(_ name: String) -> IPad? {
+        sidecar?.iPads.first { $0.name == name && $0.onUSB }
     }
 
     private func showCompanion() -> Bool {
