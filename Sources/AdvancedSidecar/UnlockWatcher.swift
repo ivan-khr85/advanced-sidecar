@@ -61,8 +61,6 @@ final class UnlockWatcher: Sendable {
     private let calls: Calls
     private let onUnlock: @Sendable (UnlockedIPad) -> Void
     private let hardwareIDs = OSAllocatedUnfairLock(initialState: [String: Set<String>]())
-    /// Whether an iPad is locked, by hardware ID, for as long as it is on the cable.
-    private let locks = OSAllocatedUnfairLock(initialState: [String: Bool]())
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "unlock")
 
     init?(onUnlock: @escaping @Sendable (UnlockedIPad) -> Void) {
@@ -85,13 +83,6 @@ final class UnlockWatcher: Sendable {
         return found.count == 1 ? found.first : nil
     }
 
-    /// Every iPad with this name on the cable has said that it is locked.
-    func isLocked(_ name: String) -> Bool {
-        let found = hardwareIDs.withLock { $0[name] ?? [] }
-        let answers = locks.withLock { locks in found.compactMap { locks[$0] } }
-        return !answers.isEmpty && !answers.contains(false)
-    }
-
     private func attached(_ device: AMDevice) {
         guard calls.interface(device) == AMDeviceInterfaceUSB else { return }
         Thread.detachNewThread { self.follow(device) }
@@ -111,15 +102,11 @@ final class UnlockWatcher: Sendable {
         hardwareIDs.withLock { _ = $0[name, default: []].insert(hardwareID) }
         let isLocked = needsPasscode(device) ?? wasLocked
         log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked)")
-        locks.withLock { $0[hardwareID] = isLocked }
-        defer { locks.withLock { $0[hardwareID] = nil } }
         if wasLocked, !isLocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: true)) }
         let passcode = OSAllocatedUnfairLock(initialState: Passcode(isNeeded: isLocked))
         var lock = Lock(isLocked: isLocked)
         while let event = nextEvent(from: events) {
             let isOpened = lock.opens(on: event)
-            let isLocked = lock.isLocked
-            locks.withLock { $0[hardwareID] = isLocked }
             if event == Lock.closed { Thread.detachNewThread { self.await(passcode, of: device) } }
             guard isOpened else { continue }
             let isStillNeeded = needsPasscode(device)

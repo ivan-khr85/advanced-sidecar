@@ -4,7 +4,7 @@
 
 Use an iPad as a monitor for your Mac over USB. Advanced Sidecar is a macOS menu bar app that starts Sidecar when you plug the iPad in, and gives you the plain iPad back when you unplug it. It works with a headless Mac mini too, without an HDMI dummy plug.
 
-![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.png)
+![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.jpg)
 
 macOS can reconnect Sidecar by itself, but none of its settings depend on the cable. I needed that for a Mac without a monitor: on USB the iPad is its screen, off USB the same iPad is a test device for development builds.
 
@@ -15,8 +15,6 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 | While It Is on USB (default) | connects | disconnects in about 3 seconds |
 | On USB, Then Stay on Wi-Fi | connects | stays connected over Wi-Fi |
 | Only When Asked | does nothing | stays connected over Wi-Fi |
-
-If the iPad is locked when you plug it in, it connects as soon as you unlock it, because Sidecar can't start on a locked iPad.
 
 Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again. A session that you end on the iPad also comes back the next time you unlock the iPad on the cable.
 

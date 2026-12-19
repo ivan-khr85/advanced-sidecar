@@ -206,19 +206,14 @@ final class SidecarLink {
         if unlocksMac { mayType = LockScreen.mayType }
         guard let sidecar else { return }
         let next = situation.updated(
-            iPads: sidecar.iPads.map {
-                var iPad = $0
-                iPad.isLocked = iPad.onUSB && unlocks?.isLocked(iPad.name) == true
-                return iPad
-            },
+            iPads: sidecar.iPads,
             active: sidecar.active,
             pausesEndedSession: work == nil && !preferences.reconnect
         )
         guard next != situation else { return }
         let isDisplayBack = next.isDisplayBack(since: situation)
         situation = next
-        let locked = next.iPads.filter(\.isLocked).count
-        log.notice("Nearby: \(next.iPads.count), on USB: \(next.plugged.count), locked: \(locked), display on: \(next.active != nil)")
+        log.notice("Nearby: \(next.iPads.count), on USB: \(next.plugged.count), display on: \(next.active != nil)")
         // Sidecar lets go of the iPad when the Mac's screen falls asleep, and comes back when it wakes up.
         if isDisplayBack { wakeScreen() }
     }

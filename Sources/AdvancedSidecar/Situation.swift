@@ -38,9 +38,7 @@ extension Preferences {
         if let requested = situation.iPads.first(where: { $0.id == situation.requested }) { return .connect(requested) }
         guard mode != .manual else { return .wait }
         let next = situation.iPads.first {
-            // Sidecar can't start on a locked iPad, and macOS opens an error window for the attempt.
-            $0.onUSB && !$0.isLocked && (iPad == nil || iPad == $0.id)
-                && !situation.paused.contains($0.id) && !situation.ended.contains($0.id)
+            $0.onUSB && (iPad == nil || iPad == $0.id) && !situation.paused.contains($0.id) && !situation.ended.contains($0.id)
         }
         return next.map(Step.connect) ?? .wait
     }

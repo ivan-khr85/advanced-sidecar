@@ -71,7 +71,6 @@ struct LinkMenu: View {
         case .connecting: return "Connecting…"
         case .failed(let reason): return reason
         case .idle where mode == .manual: return iPads.isEmpty ? "No iPad nearby" : "Ready to connect"
-        case .idle where iPads.contains { $0.isLocked && !link.situation.paused.contains($0.id) }: return "Unlock the iPad to connect it"
         case .idle: return link.situation.plugged.isEmpty ? "Waiting for an iPad on USB" : "On USB, not connected"
         }
     }

@@ -33,17 +33,6 @@ struct StepTests {
         #expect(preferences.step(in: Situation(iPads: [other, plugged])) == .connect(plugged))
     }
 
-    @Test(arguments: [Mode.usb, .usbThenWiFi])
-    func waitsUntilTheIPadIsUnlocked(mode: Mode) {
-        var locked = plugged
-        locked.isLocked = true
-        let preferences = Preferences(mode: mode)
-        #expect(preferences.step(in: Situation(iPads: [locked])) == .wait)
-        #expect(preferences.step(in: Situation(iPads: [locked, plugged])) == .connect(plugged))
-        #expect(preferences.step(in: Situation(iPads: [locked], requested: locked.id)) == .connect(locked))
-        #expect(preferences.step(in: Situation(iPads: [locked], active: locked.id, cabled: true)) == .wait)
-    }
-
     @Test func leavesAPausedIPadAlone() {
         #expect(Preferences().step(in: Situation(iPads: [plugged], paused: [plugged.id])) == .wait)
     }

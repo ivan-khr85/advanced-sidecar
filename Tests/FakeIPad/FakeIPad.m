@@ -82,12 +82,6 @@ static NSArray *connectedDevices(id self, SEL _cmd) { return isDisplay ? @[devic
 static id configForDevice(id self, SEL _cmd, id device) { return [FakeConfig new]; }
 
 static void connectToDevice(id self, SEL _cmd, id device, Completion completion) {
-    if (isLocked) {
-        // A guess: Sidecar has such an error, but no log of a real iPad shows it yet.
-        say(@"is locked and can't be a display, macOS opens an error window");
-        after(2, ^{ completion([NSError errorWithDomain:@"SidecarErrorDomain" code:-201 userInfo:nil]); });
-        return;
-    }
     say(@"asked to be a display");
     after(isSidecarSlow ? 12 : 0.7, ^{
         display = makeDisplay();

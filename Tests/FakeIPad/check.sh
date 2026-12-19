@@ -78,7 +78,6 @@ display_is() {
 
 pgrep -qx AdvancedSidecar || { echo "Open the app first."; exit 1; }
 security find-generic-password -s $app > /dev/null 2>&1 || { echo "Turn on Unlock the Mac with the iPad first."; exit 1; }
-windows=$(grep -c 'error window' "$log")
 
 for mode in usb usbThenWiFi; do
     defaults write $app mode $mode
@@ -130,12 +129,9 @@ begin; ipad unplug
 display_is off "ends when the cable is out"
 
 begin; ipad lock; sleep 1; ipad plug
-display_is off "doesn't start on a locked iPad"
+display_is on "starts on a locked iPad too"
 
-begin; ipad unlock
-display_is on "starts as soon as the iPad is unlocked"
-
-begin; ipad end-display
+begin; ipad unlock; sleep 1; ipad end-display
 display_is off "stays off when it is ended on the iPad"
 
 begin; ipad lock; sleep 1; ipad unlock
@@ -156,9 +152,7 @@ defaults write $app mode usbThenWiFi
 begin; ipad unplug
 display_is on "stays on Wi-Fi in that mode"
 
-begin; ipad plug; sleep 5
-result "$windows" "$(grep -c 'error window' "$log")" "Sidecar has never been started on a locked iPad"
-
+ipad plug
 defaults delete $app mode
 if [ $failed = 0 ]; then echo "Everything is as it should be."; else echo "Failed: $failed"; fi
 exit $((failed > 0))

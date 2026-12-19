@@ -47,7 +47,7 @@ Three cases need a person:
 
 ## What it can't show
 
-- Sidecar itself. The order and the timing of the iPad's events come from the logs of a real one, but what a real iPad answers when Sidecar starts while it is locked is a guess.
+- Sidecar itself. Only the order and the timing of the iPad's events come from the logs of a real one.
 - A Mac without a monitor, or one that has gone to sleep.
 - Mirror of the Monitor: mirroring makes the window server of the machine quit.
 
