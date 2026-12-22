@@ -49,7 +49,7 @@ story() {
 begin() {
     if [ "$(mac)" = locked ]; then
         ipad lock
-        sleep 1.5
+        sleep 2
         ipad unlock
         wait_until_open 20 || { echo "The Mac stays locked. Type its password there. This is what happened:"; story; exit 1; }
     fi
@@ -122,9 +122,23 @@ for mode in usb usbThenWiFi; do
     stays_locked "another iPad with the same name"
     ipad unplug; ipad first-ipad; sleep 1; ipad plug; sleep 5
 
+    begin; ipad unplug; ipad lying-ipad; sleep 1; ipad plug; sleep 5; ipad lock-mac; ipad lock; sleep 2; ipad unlock
+    stays_locked "another iPad that gives the first one's ID"
+    ipad unplug; ipad honest-ipad; sleep 1; ipad plug; sleep 5
+
     begin; ipad no-passcode; ipad lock-mac; ipad lock; sleep 2; ipad unlock
     stays_locked "the iPad has no passcode"
     ipad passcode
+
+    # The display starts about 13 seconds after the unlocking, and stays_locked begins to look then.
+    begin; ipad slow-sidecar; ipad lock-mac; ipad lock; sleep 1; ipad end-display; sleep 3
+    ipad unlock; sleep 3; ipad lock; sleep 10
+    stays_locked "the iPad is locked again before the display starts"
+    result on "$(display)" "and the display has started by then"
+    ipad fast-sidecar
+
+    begin; ipad lock; sleep 2; ipad hidden-unlock; sleep 1; ipad lock-mac; sleep 2; ipad false-unlock
+    stays_locked "an app on the iPad hides an unlocking and repeats it later"
 
     begin; ipad lock-mac; sleep 1; ask connect
     stays_locked "a script asks for the display"

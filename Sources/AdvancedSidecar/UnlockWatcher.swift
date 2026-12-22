@@ -28,20 +28,57 @@ struct Lock {
     }
 }
 
-/// Follows whether an iPad can be unlocked only with its passcode or Face ID.
+/// Follows whether an iPad can be unlocked only with its passcode or Face ID, and whether one of them has opened it.
 struct Passcode {
     private(set) var isNeeded: Bool
+    /// Stays true until the next lock.
+    private(set) var isOpen = false
+    /// Counts how often the question about the passcode has started over.
+    private(set) var question = 0
 
-    /// An iPad turns this on some time after its screen is locked, and never without a passcode.
-    mutating func update(isNeeded: Bool) {
-        if isNeeded { self.isNeeded = true }
+    /// An iPad turns this on some time after its screen is locked, and never without a passcode. The answer to an
+    /// earlier question doesn't count, because the iPad may have been opened since then.
+    mutating func update(isNeeded: Bool, for question: Int) {
+        guard isNeeded, question == self.question else { return }
+        self.isNeeded = true
+        isOpen = false
     }
 
     /// Any app on the iPad could send the event of an unlocking, so the iPad itself has to say that it is open.
     mutating func wasGiven(isStillNeeded: Bool?) -> Bool {
         guard isNeeded, isStillNeeded == false else { return false }
         isNeeded = false
+        isOpen = true
         return true
+    }
+
+    mutating func lock() {
+        isOpen = false
+        startOver()
+    }
+
+    /// For some minutes after a lock an iPad may need no passcode, and an app on it can make an unlocking look like a
+    /// part of a lock. So what the iPad said before doesn't count any more.
+    mutating func startOver() {
+        isNeeded = false
+        question += 1
+    }
+}
+
+/// Follows which iPads are open, by the IDs under which macOS attached them.
+struct Passcodes {
+    private var latest: [String: OSAllocatedUnfairLock<Passcode>] = [:]
+
+    /// Starts over, because an iPad can be locked unseen while its cable is out. The thread of the last plug-in may
+    /// still be busy, so every plug-in has a passcode of its own.
+    mutating func plugIn(_ hardwareID: String?) -> OSAllocatedUnfairLock<Passcode> {
+        let passcode = OSAllocatedUnfairLock(initialState: Passcode(isNeeded: false))
+        if let hardwareID { latest[hardwareID] = passcode }
+        return passcode
+    }
+
+    func isOpen(_ hardwareID: String) -> Bool {
+        latest[hardwareID]?.withLock { $0.isOpen } ?? false
     }
 }
 
@@ -66,6 +103,8 @@ struct UnlockedIPad: Sendable {
     let name: String
     /// Two iPads can have the same name, but not the same ID.
     let hardwareID: String
+    /// A modified device can give the ID of any iPad, but macOS attaches and pairs it under its own.
+    let isGenuine: Bool
     let byPasscode: Bool
 }
 
@@ -78,6 +117,7 @@ final class UnlockWatcher: Sendable {
     private let onUnlock: @Sendable (UnlockedIPad) -> Void
     private let onCable: @Sendable () -> Void
     private let cable = OSAllocatedUnfairLock(initialState: Cable())
+    private let passcodes = OSAllocatedUnfairLock(initialState: Passcodes())
     private let hardwareIDs = OSAllocatedUnfairLock(initialState: [String: Set<String>]())
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "unlock")
 
@@ -107,13 +147,19 @@ final class UnlockWatcher: Sendable {
         cable.withLock { $0.hasLost(name) }
     }
 
+    /// The iPad with this ID was unlocked with its passcode, and since then neither locked nor unplugged.
+    func isOpen(_ hardwareID: String) -> Bool {
+        passcodes.withLock { $0.isOpen(hardwareID) }
+    }
+
     private func attached(_ device: AMDevice) {
         // The same iPad can be there over Wi-Fi too.
         guard calls.interface(device) == AMDeviceInterfaceUSB else { return }
         let id = calls.copyID(device)?.takeRetainedValue() as String?
         if let id { cable.withLock { $0.plugIn(id) } }
+        let passcode = passcodes.withLock { $0.plugIn(id) }
         onCable()
-        Thread.detachNewThread { self.follow(device, id) }
+        Thread.detachNewThread { self.follow(device, id, passcode) }
     }
 
     private func detached(_ device: AMDevice) {
@@ -122,7 +168,7 @@ final class UnlockWatcher: Sendable {
         onCable()
     }
 
-    private func follow(_ device: AMDevice, _ id: String?) {
+    private func follow(_ device: AMDevice, _ id: String?, _ passcode: OSAllocatedUnfairLock<Passcode>) {
         // Whoever plugs an iPad in often unlocks it at once, so this is the first question.
         let wasLocked = needsPasscode(device) ?? false
         guard value("DeviceClass", of: device) as? String == "iPad",
@@ -133,32 +179,47 @@ final class UnlockWatcher: Sendable {
             log.notice("Can't tell when this device on USB is unlocked")
             return
         }
-        hardwareIDs.withLock { _ = $0[name, default: []].insert(hardwareID) }
+        let isGenuine = hardwareID == id
+        if isGenuine { hardwareIDs.withLock { _ = $0[name, default: []].insert(hardwareID) } }
         if let id { cable.withLock { $0.learn(name, of: id) } }
         let isLocked = needsPasscode(device) ?? wasLocked
-        log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked)")
-        if wasLocked, !isLocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: true)) }
-        let passcode = OSAllocatedUnfairLock(initialState: Passcode(isNeeded: isLocked))
+        log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked), gives its own ID: \(isGenuine)")
+        let wasUnlocked = wasLocked && !isLocked
+        passcode.withLock { $0 = Passcode(isNeeded: isLocked, isOpen: wasUnlocked) }
+        if wasUnlocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: true)) }
         var lock = Lock(isLocked: isLocked)
         while let event = nextEvent(from: events) {
-            let isOpened = lock.opens(on: event)
-            if event == Lock.closed { Thread.detachNewThread { self.await(passcode, of: device) } }
-            guard isOpened else { continue }
-            let isStillNeeded = needsPasscode(device)
-            let byPasscode = passcode.withLock { $0.wasGiven(isStillNeeded: isStillNeeded) }
-            onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: byPasscode))
+            if lock.opens(on: event) {
+                let isStillNeeded = needsPasscode(device)
+                let byPasscode = passcode.withLock { $0.wasGiven(isStillNeeded: isStillNeeded) }
+                onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: byPasscode))
+            } else if event == Lock.changed || event == Lock.closed {
+                let question = passcode.withLock {
+                    // Lock.changed alone is no lock: after a plug-in it can belong to the unlocking noticed above.
+                    event == Lock.closed ? $0.lock() : $0.startOver()
+                    return $0.question
+                }
+                Thread.detachNewThread { self.await(passcode, for: question, of: device) }
+            }
         }
+        // Without the connection nobody can tell when the iPad is locked.
+        passcode.withLock { $0.lock() }
     }
 
     private func needsPasscode(_ device: AMDevice) -> Bool? {
         value("PasswordProtected", of: device) as? Bool
     }
 
-    private func await(_ passcode: OSAllocatedUnfairLock<Passcode>, of device: AMDevice) {
+    private func await(_ passcode: OSAllocatedUnfairLock<Passcode>, for question: Int, of device: AMDevice) {
         for _ in 0..<15 {
-            let isNeeded = needsPasscode(device) ?? false
-            passcode.withLock { $0.update(isNeeded: isNeeded) }
-            if isNeeded { return }
+            objc_sync_enter(device)
+            // An app on the iPad can send events faster than the iPad answers. If old questions kept their turn, the
+            // answer about an unlocking could come so late that the Mac is locked by then.
+            let isCurrent = passcode.withLock { $0.question } == question
+            let isNeeded = isCurrent && needsPasscode(device) ?? false
+            passcode.withLock { $0.update(isNeeded: isNeeded, for: question) }
+            objc_sync_exit(device)
+            if isNeeded || !isCurrent { return }
             Thread.sleep(forTimeInterval: 1)
         }
     }

@@ -13,7 +13,7 @@ static NSString *const otherID = @"FAKE-IPAD-2";
 
 // The app asks from several threads.
 static _Atomic(bool) isSeenOnUSB, isLocked, needsPasscode, isDisplay, isOther;
-static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow, isWiredOnly;
+static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow, isWiredOnly, isLying;
 
 static void say(NSString *text) {
     NSDateFormatter *clock = [NSDateFormatter new];
@@ -133,7 +133,10 @@ static NSString *const lockComplete = @"com.apple.springboard.lockcomplete";
 @interface FakeCable : NSObject
 @property (atomic) bool isIn;
 @property (atomic) bool isHeard;
+/// macOS attaches the iPad under this one.
 @property (readonly) NSString *hardwareID;
+/// The iPad gives this one when it is asked.
+@property (readonly) NSString *toldID;
 @end
 
 @implementation FakeCable {
@@ -144,7 +147,8 @@ static NSString *const lockComplete = @"com.apple.springboard.lockcomplete";
 - (instancetype)init {
     self = [super init];
     _isIn = true;
-    _hardwareID = isOther ? otherID : firstID;
+    _hardwareID = isOther || isLying ? otherID : firstID;
+    _toldID = isLying ? firstID : _hardwareID;
     _events = [NSMutableArray new];
     _news = dispatch_semaphore_create(0);
     return self;
@@ -201,7 +205,7 @@ static CFTypeRef copyValue(AMDeviceRef device, CFStringRef domain, CFStringRef k
     NSDictionary *values = @{
         @"DeviceClass": @"iPad",
         @"DeviceName": name,
-        @"UniqueDeviceID": cable.hardwareID,
+        @"UniqueDeviceID": cable.toldID,
         @"PasswordProtected": @((bool)needsPasscode),
     };
     return CFBridgingRetain(values[(__bridge NSString *)key]);
@@ -313,6 +317,19 @@ static void unlock(void) {
     });
 }
 
+/// An app on the iPad sends the event of a lock just before somebody opens the iPad. The event of the opening then
+/// looks like a part of that lock.
+static void unlockHidden(void) {
+    say(@"an app sends lockcomplete");
+    [cable send:lockComplete];
+    after(0.2, ^{
+        say(@"Face ID, open");
+        needsPasscode = false;
+        isLocked = false;
+    });
+    after(0.35, ^{ [cable send:lockState]; });
+}
+
 static void lockMac(void) {
     void *login = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW);
     int32_t (*lockScreen)(void) = login ? dlsym(login, "SACLockScreenImmediate") : NULL;
@@ -347,6 +364,8 @@ static void start(void) {
     on(@"unplug", ^{ unplug(); });
     on(@"lock", ^{ lock(); });
     on(@"unlock", ^{ unlock(); });
+    on(@"hidden-unlock", ^{ unlockHidden(); });
+    on(@"false-unlock", ^{ say(@"an app sends lockstate"); [cable send:lockState]; });
     on(@"end-display", ^{ endDisplay(); });
     on(@"lock-mac", ^{ lockMac(); });
     on(@"locked-for-hours", ^{ wasLockedForHours = true; });
@@ -354,6 +373,8 @@ static void start(void) {
     on(@"passcode", ^{ hasPasscode = true; });
     on(@"other-ipad", ^{ isOther = true; });
     on(@"first-ipad", ^{ isOther = false; });
+    on(@"lying-ipad", ^{ isLying = true; });
+    on(@"honest-ipad", ^{ isLying = false; });
     on(@"wired-only", ^{ isWiredOnly = true; devicesChanged(); });
     on(@"wireless-too", ^{ isWiredOnly = false; devicesChanged(); });
     on(@"slow-sidecar", ^{ isSidecarSlow = true; });

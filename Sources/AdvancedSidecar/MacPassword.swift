@@ -10,9 +10,15 @@ struct MacPassword: Codable, Equatable {
     let iPad: String
     let value: String
 
-    private static let service = Bundle.main.bundleIdentifier ?? "AdvancedSidecar"
+    /// Keychain Access shows the item under this name.
+    static let service = Bundle.main.bundleIdentifier ?? "AdvancedSidecar"
     private static var item: [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: NSUserName()]
+    }
+
+    /// Doesn't ask for the password itself, so it also finds one that another build has saved and this one can't read.
+    static var isInKeychain: Bool {
+        SecItemCopyMatching(item as CFDictionary, nil) != errSecItemNotFound
     }
 
     /// Nil also when macOS would have to ask the user first, because nobody can answer behind the lock screen.

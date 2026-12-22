@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 import Testing
 @testable import AdvancedSidecar
 
@@ -168,6 +169,13 @@ struct LockTests {
     }
 }
 
+private extension Passcode {
+    /// Answers the latest question.
+    mutating func update(isNeeded: Bool) {
+        update(isNeeded: isNeeded, for: question)
+    }
+}
+
 struct PasscodeTests {
     @Test func countsAnUnlockingOnce() {
         #expect(unlocks(after: true, stillNeeded: [false, false]) == [true, false])
@@ -187,9 +195,108 @@ struct PasscodeTests {
         #expect(unlocks(after: true, stillNeeded: [true, nil, false]) == [false, false, true])
     }
 
+    /// For some minutes after a lock an iPad can let its owner in without the passcode.
+    @Test func forgetsAtALockWhatTheIPadSaidBefore() {
+        var passcode = Passcode(isNeeded: true)
+        let isGivenUnasked = passcode.wasGiven(isStillNeeded: nil)
+        #expect(!isGivenUnasked)
+        passcode.lock()
+        passcode.update(isNeeded: false)
+        let isGivenAfterTheLock = passcode.wasGiven(isStillNeeded: false)
+        #expect(!isGivenAfterTheLock)
+    }
+
+    /// An app on the iPad can send the event of a lock just before somebody opens it. Then the event of the opening
+    /// opens nothing, and what the iPad said before must not wait for the next one.
+    @Test func forgetsAtAHiddenUnlockingWhatTheIPadSaidBefore() {
+        var passcode = Passcode(isNeeded: false)
+        passcode.lock()
+        passcode.update(isNeeded: true)
+        passcode.startOver()
+        passcode.update(isNeeded: false)
+        let isGivenLater = passcode.wasGiven(isStillNeeded: false)
+        #expect(!isGivenLater)
+    }
+
+    /// The iPad can be opened between its answer and the moment the app writes it down.
+    @Test func ignoresTheAnswerToAnEarlierQuestion() {
+        var passcode = Passcode(isNeeded: false)
+        var earlier = [passcode.question]
+        passcode.lock()
+        earlier.append(passcode.question)
+        passcode.startOver()
+        for question in earlier { passcode.update(isNeeded: true, for: question) }
+        #expect(!passcode.isNeeded)
+        passcode.update(isNeeded: true, for: passcode.question)
+        #expect(passcode.isNeeded)
+    }
+
+    @Test func leavesTheIPadOpenUntilTheNextLock() {
+        var passcode = Passcode(isNeeded: true)
+        #expect(!passcode.isOpen)
+        _ = passcode.wasGiven(isStillNeeded: false)
+        #expect(passcode.isOpen)
+        // The app may have learned of the unlocking by asking, and the event of it still comes.
+        passcode.startOver()
+        #expect(passcode.isOpen)
+        passcode.lock()
+        #expect(!passcode.isOpen)
+    }
+
+    /// The app can't hear a lock in the first half second after a plug-in, but the iPad says it when it is asked.
+    @Test func closesAnIPadThatNeedsItsPasscodeAgain() {
+        var passcode = Passcode(isNeeded: false, isOpen: true)
+        passcode.startOver()
+        passcode.update(isNeeded: false)
+        #expect(passcode.isOpen)
+        passcode.update(isNeeded: true)
+        #expect(!passcode.isOpen)
+    }
+
+    @Test(arguments: [(false, false), (true, true), (true, nil)])
+    func opensTheIPadOnlyWhenItIsGiven(isNeeded: Bool, isStillNeeded: Bool?) {
+        var passcode = Passcode(isNeeded: isNeeded)
+        _ = passcode.wasGiven(isStillNeeded: isStillNeeded)
+        #expect(!passcode.isOpen)
+    }
+
     private func unlocks(after isNeeded: Bool, stillNeeded: [Bool?]) -> [Bool] {
         var passcode = Passcode(isNeeded: isNeeded)
         return stillNeeded.map { passcode.wasGiven(isStillNeeded: $0) }
+    }
+}
+
+struct PasscodesTests {
+    /// An iPad can be locked unseen while its cable is out, and the thread of the last plug-in may still be busy.
+    @Test func startOverAtEveryPlugIn() {
+        var passcodes = Passcodes()
+        let last = passcodes.plugIn("FAKE-IPAD-1")
+        unlock(last)
+        #expect(passcodes.isOpen("FAKE-IPAD-1"))
+        let next = passcodes.plugIn("FAKE-IPAD-1")
+        #expect(!passcodes.isOpen("FAKE-IPAD-1"))
+        unlock(last)
+        #expect(!passcodes.isOpen("FAKE-IPAD-1"))
+        unlock(next)
+        #expect(passcodes.isOpen("FAKE-IPAD-1"))
+    }
+
+    /// macOS pairs a device under its exact ID, so one that is written otherwise belongs to another iPad.
+    @Test(arguments: ["FAKE-IPAD-2", "fake-ipad-1", "FAKEIPAD1", nil])
+    func tellIPadsApart(other: String?) {
+        var passcodes = Passcodes()
+        unlock(passcodes.plugIn(other))
+        #expect(!passcodes.isOpen("FAKE-IPAD-1"))
+        unlock(passcodes.plugIn("FAKE-IPAD-1"))
+        _ = passcodes.plugIn(other)
+        #expect(passcodes.isOpen("FAKE-IPAD-1"))
+    }
+
+    private func unlock(_ passcode: OSAllocatedUnfairLock<Passcode>) {
+        passcode.withLock {
+            $0.update(isNeeded: true)
+            _ = $0.wasGiven(isStillNeeded: false)
+        }
     }
 }
 

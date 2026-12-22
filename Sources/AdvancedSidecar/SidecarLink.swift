@@ -20,6 +20,7 @@ final class SidecarLink {
         static let noPassword = LinkError(errorDescription: "the keychain didn't give the password")
         static let oldPassword = LinkError(errorDescription: "the saved password is no longer right")
         static let noLockScreen = LinkError(errorDescription: "the lock screen didn't take the keyboard")
+        static let lockedAgain = LinkError(errorDescription: "the iPad was locked again or unplugged")
         /// Also when the user took the permission away, which macOS tells an app only after a restart.
         static let stillLocked = LinkError(errorDescription: "the lock screen didn't take the password, or the app is no longer allowed to type")
     }
@@ -152,7 +153,13 @@ final class SidecarLink {
 
     func stopUnlockingMac() {
         MacPassword.forget()
-        unlocksMac = false
+        if MacPassword.isInKeychain {
+            SystemDialog.tell(
+                "Your password is still in the keychain",
+                "Advanced Sidecar couldn't delete it. Open Keychain Access, find “\(MacPassword.service)” and delete it there."
+            )
+        }
+        unlocksMac = MacPassword.saved != nil
     }
 
     /// Whoever unlocks the iPad on the cable wants to see its display.
@@ -171,7 +178,7 @@ final class SidecarLink {
         refresh()
         situation.ended.remove(iPad.id)
         if unlocksMac, isMacLocked {
-            let isAllowed = MacPassword.saved?.iPad == unlocked.hardwareID
+            let isAllowed = unlocked.isGenuine && MacPassword.saved?.iPad == unlocked.hardwareID
             log.notice("The Mac is locked, this iPad may unlock it: \(isAllowed)")
             if isAllowed, unlocked.byPasscode { situation.opener = iPad.id }
         }
@@ -299,6 +306,8 @@ final class SidecarLink {
             guard LockScreen.isUp else { return }
             throw LinkError.noLockScreen
         }
+        // Sidecar can need a minute to get here, and the owner of the iPad may have locked it and left.
+        guard let unlocks, unlocks.isOpen(password.iPad) else { throw LinkError.lockedAgain }
         LockScreen.type(password.value, into: process)
         // macOS drops the keys of an app that isn't allowed to type, so only now it is certain.
         guard await waitUntil({ !LockScreen.isUp }) else { throw LockScreen.mayType ? LinkError.stillLocked : LinkError.noAccess }

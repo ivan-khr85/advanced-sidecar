@@ -52,6 +52,7 @@ Good to know:
 - macOS has no call that unlocks it, so the app types your password on the lock screen. The password stays in your login keychain; turning this off deletes it.
 - It works only with the iPad you turned it on with, only on the cable, and only if that iPad has a passcode.
 - Unlock the iPad after you plug it in. One that is already unlocked only brings the display back, and so does one that was locked for more than an hour, because iPadOS lets the Mac see it only after you unlock it. Then lock the iPad and unlock it again.
+- If you lock the iPad again before the Mac has opened, the Mac stays locked too.
 - After a restart or a logout you type the password yourself, because the app isn't running yet.
 - When you change your Mac password, turn this on again. The same goes for every new build if you build the app yourself, because macOS takes it for another app.
 
