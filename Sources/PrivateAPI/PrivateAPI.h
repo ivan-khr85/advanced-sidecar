@@ -76,12 +76,14 @@ typedef struct {
 } AMDeviceNotificationInfo;
 
 static const uint32_t AMDeviceNotificationAttached = 1;
+static const uint32_t AMDeviceNotificationDetached = 2;
 static const int32_t AMDeviceInterfaceUSB = 1;
 
 typedef void (*AMDeviceNotificationCallback)(const AMDeviceNotificationInfo *info, void *_Nullable context);
 typedef int32_t (*AMDeviceNotificationSubscribeCall)(AMDeviceNotificationCallback callback, uint32_t, uint32_t,
                                                      void *_Nullable context, void *_Nullable *_Nonnull subscription);
 typedef int32_t (*AMDeviceCall)(AMDeviceRef device);
+typedef CFStringRef _Nullable (*AMDeviceCopyDeviceIdentifierCall)(AMDeviceRef device);
 typedef CFTypeRef _Nullable (*AMDeviceCopyValueCall)(AMDeviceRef device, CFStringRef _Nullable domain, CFStringRef key);
 typedef int32_t (*AMDeviceSecureStartServiceCall)(AMDeviceRef device, CFStringRef service, CFDictionaryRef _Nullable options,
                                                   AMDServiceConnectionRef _Nullable *_Nonnull connection);

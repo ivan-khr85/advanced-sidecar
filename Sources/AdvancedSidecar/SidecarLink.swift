@@ -41,6 +41,13 @@ final class SidecarLink {
 
     var isSupported: Bool { sidecar != nil }
     private var preferences: Preferences { Preferences(.standard) }
+    /// Sidecar repeats its last word about a display that it can't reach any more, so the cable is asked too.
+    private var iPads: [IPad] {
+        (sidecar?.iPads ?? []).map { iPad in
+            let isLost = unlocks?.hasLost(iPad.name) ?? false
+            return IPad(id: iPad.id, name: iPad.name, onUSB: iPad.onUSB && !isLost)
+        }
+    }
 
     init() {
         guard isSupported else {
@@ -56,6 +63,8 @@ final class SidecarLink {
         RemoteRequest.disconnect.observe { [weak self] in self?.disconnect() }
         unlocks = UnlockWatcher { [weak self] iPad in
             Task { @MainActor in await self?.resume(iPad) }
+        } onCable: { [weak self] in
+            Task { @MainActor in self?.update() }
         }
         // An unlocked iPad opens the Mac that is locked now, not one that is locked again later.
         DistributedNotificationCenter.default().addObserver(forName: LockScreen.opened, object: nil, queue: .main) { [weak self] _ in
@@ -206,7 +215,7 @@ final class SidecarLink {
         if unlocksMac { mayType = LockScreen.mayType }
         guard let sidecar else { return }
         let next = situation.updated(
-            iPads: sidecar.iPads,
+            iPads: iPads,
             active: sidecar.active,
             pausesEndedSession: work == nil && !preferences.reconnect
         )
@@ -310,11 +319,11 @@ final class SidecarLink {
     }
 
     private func isPlugged(_ id: UUID) -> Bool {
-        sidecar?.iPads.contains { $0.id == id && $0.onUSB } ?? false
+        iPads.contains { $0.id == id && $0.onUSB }
     }
 
     private func plugged(_ name: String) -> IPad? {
-        sidecar?.iPads.first { $0.name == name && $0.onUSB }
+        iPads.first { $0.name == name && $0.onUSB }
     }
 
     private func showCompanion() -> Bool {

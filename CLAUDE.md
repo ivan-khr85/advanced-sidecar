@@ -22,9 +22,9 @@ menu bar: no windows, no Dock icon.
 - `make test`
 - `make fake-ipad` and then `check.sh` in a virtual machine (`Tests/FakeIPad/README.md`): the real app with a fake iPad,
   for changes to the lock screen, to the lock of the iPad or to the order of events. New cases go into `check.sh`.
-- On a real iPad: plug in, unplug in both USB modes, connect without the cable, connect while the Mac's screen is
-  asleep, unlock the locked Mac with the iPad. Read the log after each step (README, Scripts) and look for error
-  windows on the Mac.
+- On a real iPad: plug in, unplug in both USB modes, unplug while the Mac's Bluetooth is off, connect without the cable,
+  connect while the Mac's screen is asleep, unlock the locked Mac with the iPad. Read the log after each step (README,
+  Scripts) and look for error windows on the Mac.
 
 ## Every new version gets a GitHub release
 

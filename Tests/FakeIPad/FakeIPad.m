@@ -13,7 +13,7 @@ static NSString *const otherID = @"FAKE-IPAD-2";
 
 // The app asks from several threads.
 static _Atomic(bool) isSeenOnUSB, isLocked, needsPasscode, isDisplay, isOther;
-static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow;
+static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow, isWiredOnly;
 
 static void say(NSString *text) {
     NSDateFormatter *clock = [NSDateFormatter new];
@@ -44,7 +44,7 @@ static void after(double seconds, dispatch_block_t action) {
 @end
 
 @implementation FakeConfig
-- (NSNumber *)dataLink { return @(isSeenOnUSB ? 9 : SidecarDataLinkWiFi); }
+- (NSNumber *)dataLink { return !isSeenOnUSB ? @(SidecarDataLinkWiFi) : isCableIn ? @9 : nil; }
 @end
 
 typedef void (^Completion)(NSError *_Nullable error);
@@ -77,7 +77,7 @@ static CGVirtualDisplay *makeDisplay(void) {
     return made;
 }
 
-static NSArray *devices(id self, SEL _cmd) { return @[device]; }
+static NSArray *devices(id self, SEL _cmd) { return isWiredOnly && !isSeenOnUSB ? @[] : @[device]; }
 static NSArray *connectedDevices(id self, SEL _cmd) { return isDisplay ? @[device] : @[]; }
 static id configForDevice(id self, SEL _cmd, id device) { return [FakeConfig new]; }
 
@@ -95,6 +95,7 @@ static void connectToDevice(id self, SEL _cmd, id device, Completion completion)
 static void endDisplay(void) {
     display = nil;
     isDisplay = false;
+    if (!isCableIn) isSeenOnUSB = false;
     displaysChanged();
     say(@"is a plain iPad");
 }
@@ -132,6 +133,7 @@ static NSString *const lockComplete = @"com.apple.springboard.lockcomplete";
 @interface FakeCable : NSObject
 @property (atomic) bool isIn;
 @property (atomic) bool isHeard;
+@property (readonly) NSString *hardwareID;
 @end
 
 @implementation FakeCable {
@@ -142,6 +144,7 @@ static NSString *const lockComplete = @"com.apple.springboard.lockcomplete";
 - (instancetype)init {
     self = [super init];
     _isIn = true;
+    _hardwareID = isOther ? otherID : firstID;
     _events = [NSMutableArray new];
     _news = dispatch_semaphore_create(0);
     return self;
@@ -189,14 +192,16 @@ static int32_t subscribe(AMDeviceNotificationCallback callback, uint32_t unused,
 }
 
 static int32_t interfaceType(AMDeviceRef device) { return AMDeviceInterfaceUSB; }
+static CFStringRef copyID(AMDeviceRef device) { return CFBridgingRetain(((__bridge FakeCable *)(void *)device).hardwareID); }
 static int32_t session(AMDeviceRef device) { return asked(device).isIn ? 0 : -1; }
 
 static CFTypeRef copyValue(AMDeviceRef device, CFStringRef domain, CFStringRef key) {
-    if (!asked(device).isIn) return NULL;
+    FakeCable *cable = asked(device);
+    if (!cable.isIn) return NULL;
     NSDictionary *values = @{
         @"DeviceClass": @"iPad",
         @"DeviceName": name,
-        @"UniqueDeviceID": isOther ? otherID : firstID,
+        @"UniqueDeviceID": cable.hardwareID,
         @"PasswordProtected": @((bool)needsPasscode),
     };
     return CFBridgingRetain(values[(__bridge NSString *)key]);
@@ -228,6 +233,7 @@ static void *fakeSymbol(void *library, const char *symbol) {
         {"AMDeviceDisconnect", session},
         {"AMDeviceStartSession", session},
         {"AMDeviceStopSession", session},
+        {"AMDeviceCopyDeviceIdentifier", copyID},
         {"AMDeviceCopyValue", copyValue},
         {"AMDeviceSecureStartService", startService},
         {"AMDServiceConnectionSendMessage", sendMessage},
@@ -272,10 +278,19 @@ static void plug(void) {
 static void unplug(void) {
     say(@"cable out");
     isCableIn = false;
-    [cable pull];
-    cable = nil;
-    isSeenOnUSB = false;
-    devicesChanged();
+    if (cable) {
+        AMDeviceNotificationInfo info = {(__bridge void *)cable, AMDeviceNotificationDetached};
+        [cable pull];
+        cable = nil;
+        if (tellApp) tellApp(&info, app);
+    }
+    // Sidecar noticed that a real iPad was unplugged 0.7 and 1.1 s later.
+    after(0.7 + arc4random_uniform(400) / 1000.0, ^{
+        if (isCableIn) return;
+        // It repeats its last word about a display that it can't hear any more, also after hours.
+        if (!isWiredOnly || !isDisplay) isSeenOnUSB = false;
+        devicesChanged();
+    });
 }
 
 static void lock(void) {
@@ -339,6 +354,8 @@ static void start(void) {
     on(@"passcode", ^{ hasPasscode = true; });
     on(@"other-ipad", ^{ isOther = true; });
     on(@"first-ipad", ^{ isOther = false; });
+    on(@"wired-only", ^{ isWiredOnly = true; devicesChanged(); });
+    on(@"wireless-too", ^{ isWiredOnly = false; devicesChanged(); });
     on(@"slow-sidecar", ^{ isSidecarSlow = true; });
     on(@"fast-sidecar", ^{ isSidecarSlow = false; });
     say(@"ready");

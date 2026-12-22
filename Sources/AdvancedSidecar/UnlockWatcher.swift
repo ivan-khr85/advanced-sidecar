@@ -45,6 +45,22 @@ struct Passcode {
     }
 }
 
+/// Follows which iPads are on the cable, by their hardware IDs.
+struct Cable {
+    private var plugged: Set<String> = []
+    private var names: [String: String] = [:]
+
+    mutating func plugIn(_ hardwareID: String) { plugged.insert(hardwareID) }
+    mutating func unplug(_ hardwareID: String) { plugged.remove(hardwareID) }
+    mutating func learn(_ name: String, of hardwareID: String) { names[hardwareID] = name }
+
+    /// True only when every iPad with this name that was on the cable has been unplugged.
+    func hasLost(_ name: String) -> Bool {
+        let known = names.filter { $0.value == name }.keys
+        return !known.isEmpty && plugged.isDisjoint(with: known)
+    }
+}
+
 /// An iPad on the cable that has just been unlocked.
 struct UnlockedIPad: Sendable {
     let name: String
@@ -55,25 +71,29 @@ struct UnlockedIPad: Sendable {
 
 extension AMDevice: @unchecked @retroactive Sendable {}
 
-/// Tells when an iPad on the cable is unlocked. Sidecar hears about it over Bluetooth, which a Mac hardly
-/// listens to while its screen is asleep, so this asks the iPad over USB, the way Finder does.
+/// Tells when an iPad is plugged in, unplugged, or unlocked on the cable. Sidecar hears about it over Bluetooth, which
+/// a Mac hardly listens to while its screen is asleep, so this asks the iPad over USB, the way Finder does.
 final class UnlockWatcher: Sendable {
     private let calls: Calls
     private let onUnlock: @Sendable (UnlockedIPad) -> Void
+    private let onCable: @Sendable () -> Void
+    private let cable = OSAllocatedUnfairLock(initialState: Cable())
     private let hardwareIDs = OSAllocatedUnfairLock(initialState: [String: Set<String>]())
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "unlock")
 
-    init?(onUnlock: @escaping @Sendable (UnlockedIPad) -> Void) {
+    init?(onUnlock: @escaping @Sendable (UnlockedIPad) -> Void, onCable: @escaping @Sendable () -> Void) {
         guard let calls = Calls() else { return nil }
         self.calls = calls
         self.onUnlock = onUnlock
+        self.onCable = onCable
         var subscription: UnsafeMutableRawPointer?
         // The subscription can't be cancelled, so the watcher has to stay for as long as the app runs.
         let context = Unmanaged.passRetained(self).toOpaque()
         _ = calls.subscribe({ info, context in
-            guard let context, info.pointee.message == AMDeviceNotificationAttached else { return }
+            guard let context, [AMDeviceNotificationAttached, AMDeviceNotificationDetached].contains(info.pointee.message) else { return }
             let device = info.pointee.device.takeUnretainedValue()
-            Unmanaged<UnlockWatcher>.fromOpaque(context).takeUnretainedValue().attached(device)
+            let watcher = Unmanaged<UnlockWatcher>.fromOpaque(context).takeUnretainedValue()
+            info.pointee.message == AMDeviceNotificationAttached ? watcher.attached(device) : watcher.detached(device)
         }, 0, 0, context, &subscription)
     }
 
@@ -83,12 +103,26 @@ final class UnlockWatcher: Sendable {
         return found.count == 1 ? found.first : nil
     }
 
-    private func attached(_ device: AMDevice) {
-        guard calls.interface(device) == AMDeviceInterfaceUSB else { return }
-        Thread.detachNewThread { self.follow(device) }
+    func hasLost(_ name: String) -> Bool {
+        cable.withLock { $0.hasLost(name) }
     }
 
-    private func follow(_ device: AMDevice) {
+    private func attached(_ device: AMDevice) {
+        // The same iPad can be there over Wi-Fi too.
+        guard calls.interface(device) == AMDeviceInterfaceUSB else { return }
+        let id = calls.copyID(device)?.takeRetainedValue() as String?
+        if let id { cable.withLock { $0.plugIn(id) } }
+        onCable()
+        Thread.detachNewThread { self.follow(device, id) }
+    }
+
+    private func detached(_ device: AMDevice) {
+        guard calls.interface(device) == AMDeviceInterfaceUSB, let id = calls.copyID(device)?.takeRetainedValue() as String? else { return }
+        cable.withLock { $0.unplug(id) }
+        onCable()
+    }
+
+    private func follow(_ device: AMDevice, _ id: String?) {
         // Whoever plugs an iPad in often unlocks it at once, so this is the first question.
         let wasLocked = needsPasscode(device) ?? false
         guard value("DeviceClass", of: device) as? String == "iPad",
@@ -100,6 +134,7 @@ final class UnlockWatcher: Sendable {
             return
         }
         hardwareIDs.withLock { _ = $0[name, default: []].insert(hardwareID) }
+        if let id { cable.withLock { $0.learn(name, of: id) } }
         let isLocked = needsPasscode(device) ?? wasLocked
         log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked)")
         if wasLocked, !isLocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, byPasscode: true)) }
@@ -167,6 +202,7 @@ final class UnlockWatcher: Sendable {
 private struct Calls: Sendable {
     let subscribe: AMDeviceNotificationSubscribeCall
     let interface, connect, disconnect, startSession, stopSession: AMDeviceCall
+    let copyID: AMDeviceCopyDeviceIdentifierCall
     let copyValue: AMDeviceCopyValueCall
     let startService: AMDeviceSecureStartServiceCall
     let send: AMDServiceConnectionSendMessageCall
@@ -183,6 +219,7 @@ private struct Calls: Sendable {
               let disconnect = find("AMDeviceDisconnect", AMDeviceCall.self),
               let startSession = find("AMDeviceStartSession", AMDeviceCall.self),
               let stopSession = find("AMDeviceStopSession", AMDeviceCall.self),
+              let copyID = find("AMDeviceCopyDeviceIdentifier", AMDeviceCopyDeviceIdentifierCall.self),
               let copyValue = find("AMDeviceCopyValue", AMDeviceCopyValueCall.self),
               let startService = find("AMDeviceSecureStartService", AMDeviceSecureStartServiceCall.self),
               let send = find("AMDServiceConnectionSendMessage", AMDServiceConnectionSendMessageCall.self),
@@ -194,6 +231,7 @@ private struct Calls: Sendable {
         self.disconnect = disconnect
         self.startSession = startSession
         self.stopSession = stopSession
+        self.copyID = copyID
         self.copyValue = copyValue
         self.startService = startService
         self.send = send

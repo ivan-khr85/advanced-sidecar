@@ -12,7 +12,7 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 
 | Mode | When you plug in | When you unplug |
 | --- | --- | --- |
-| While It Is on USB (default) | connects | disconnects in about 3 seconds |
+| While It Is on USB (default) | connects | disconnects in about 3 seconds, or 10 if the Mac can't hear the iPad over Bluetooth |
 | On USB, Then Stay on Wi-Fi | connects | stays connected over Wi-Fi |
 | Only When Asked | does nothing | stays connected over Wi-Fi |
 

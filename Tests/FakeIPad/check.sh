@@ -21,6 +21,13 @@ display() {
     esac
 }
 
+screen() {
+    case "$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGDisplayIsAsleep($.CGMainDisplayID())')" in
+        (0) echo on ;;
+        (*) echo dark ;;
+    esac
+}
+
 wait_until_open() {
     local end=$((SECONDS + $1))
     until [ "$(mac)" = open ]; do
@@ -128,6 +135,10 @@ defaults write $app mode usb
 begin; ipad unplug
 display_is off "ends when the cable is out"
 
+begin; ipad plug; sleep 5; ipad wired-only; ipad unplug; sleep 10
+display_is off "ends when the cable is out and the Mac can't hear the iPad without it"
+ipad wireless-too
+
 begin; ipad lock; sleep 1; ipad plug
 display_is on "starts on a locked iPad too"
 
@@ -152,7 +163,11 @@ defaults write $app mode usbThenWiFi
 begin; ipad unplug
 display_is on "stays on Wi-Fi in that mode"
 
-ipad plug
+begin; ipad plug; sleep 5; ipad wired-only; ipad unplug; sleep 2; pmset displaysleepnow; sleep 8
+result dark "$(screen)" "the Mac's screen is dark"
+ipad plug; sleep 3
+result on "$(screen)" "comes back when the cable does, also if the Mac couldn't hear the iPad without it"
+ipad wireless-too
 defaults delete $app mode
 if [ $failed = 0 ]; then echo "Everything is as it should be."; else echo "Failed: $failed"; fi
 exit $((failed > 0))

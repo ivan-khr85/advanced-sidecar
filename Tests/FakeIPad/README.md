@@ -22,7 +22,7 @@ In the machine:
 
 ## Run the checks
 
-`~/fake-ipad/check.sh` takes about six minutes. In both USB modes it locks the Mac and the iPad in different ways and looks whether the Mac opens or stays locked; then it checks when the display starts and ends. A case that fails prints what the iPad and the app did, in order.
+`~/fake-ipad/check.sh` takes about seven minutes. In both USB modes it locks the Mac and the iPad in different ways and looks whether the Mac opens or stays locked; then it checks when the display starts and ends. A case that fails prints what the iPad and the app did, in order.
 
 ## Try something by hand
 
@@ -37,6 +37,7 @@ In the machine:
 | `locked-for-hours` | the next time the cable goes into the locked iPad, it gives no data until it is unlocked |
 | `no-passcode`, `passcode` | the iPad has no passcode, or has one again |
 | `other-ipad`, `first-ipad` | from the next plug-in on it is another iPad with the same name, or the first one again |
+| `wired-only`, `wireless-too` | the Mac can't hear the iPad without the cable, as with Bluetooth off, or hears it again |
 | `slow-sidecar`, `fast-sidecar` | Sidecar needs 12 seconds to start, or less than one |
 
 Three cases need a person:

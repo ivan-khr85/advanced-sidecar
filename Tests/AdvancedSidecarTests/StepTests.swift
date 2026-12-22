@@ -193,6 +193,39 @@ struct PasscodeTests {
     }
 }
 
+struct CableTests {
+    @Test func losesAnIPadUntilItIsPluggedInAgain() {
+        var cable = Cable()
+        cable.plugIn("A")
+        cable.learn("iPad", of: "A")
+        #expect(!cable.hasLost("iPad"))
+        cable.unplug("A")
+        #expect(cable.hasLost("iPad"))
+        // Its name takes a moment, and a locked iPad may not tell it at all.
+        cable.plugIn("A")
+        #expect(!cable.hasLost("iPad"))
+    }
+
+    @Test func leavesAnIPadItDoesNotKnowToSidecar() {
+        var cable = Cable()
+        cable.plugIn("A")
+        cable.unplug("A")
+        #expect(!cable.hasLost("iPad"))
+    }
+
+    @Test func keepsTheNameWhileAnotherIPadWithItIsPluggedIn() {
+        var cable = Cable()
+        for id in ["A", "B"] {
+            cable.plugIn(id)
+            cable.learn("iPad", of: id)
+        }
+        cable.unplug("A")
+        #expect(!cable.hasLost("iPad"))
+        cable.unplug("B")
+        #expect(cable.hasLost("iPad"))
+    }
+}
+
 struct LockScreenTests {
     @Test func typesThePasswordAndReturn() {
         let keys = typed("пА🙂1", keysBeforeTheScreenOpens: .max)
