@@ -38,6 +38,7 @@ final class SidecarLink {
     @ObservationIgnored private var unlocks: UnlockWatcher?
     @ObservationIgnored private var companion: CompanionDisplay?
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var isDisconnecting = false
     @ObservationIgnored private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AdvancedSidecar", category: "link")
 
     var isSupported: Bool { sidecar != nil }
@@ -55,6 +56,7 @@ final class SidecarLink {
             log.error("Sidecar is missing or has changed in this version of macOS")
             return
         }
+        Preferences.takeOverReconnect(in: .standard)
         for name in Sidecar.changeNotifications + [UserDefaults.didChangeNotification, NSMenu.didBeginTrackingNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.update() }
@@ -84,7 +86,7 @@ final class SidecarLink {
             return
         }
         situation.paused.remove(iPad.id)
-        situation.ended.remove(iPad.id)
+        situation.ended[iPad.id] = nil
         situation.failures = 0
         situation.requested = iPad.id
         work?.cancel()
@@ -176,8 +178,10 @@ final class SidecarLink {
             return
         }
         refresh()
-        situation.ended.remove(iPad.id)
-        if unlocksMac, isMacLocked {
+        if preferences.whenClosed != .plugIn { situation.unlock(iPad.id, lockedAt: unlocked.lockedAt) }
+        if preferences.keepsClosed(iPad.id, in: situation) {
+            log.notice("The display was closed on this iPad and stays closed")
+        } else if unlocksMac, isMacLocked {
             let isAllowed = unlocked.isGenuine && MacPassword.saved?.iPad == unlocked.hardwareID
             log.notice("The Mac is locked, this iPad may unlock it: \(isAllowed)")
             if isAllowed, unlocked.byPasscode { situation.opener = iPad.id }
@@ -224,7 +228,8 @@ final class SidecarLink {
         let next = situation.updated(
             iPads: iPads,
             active: sidecar.active,
-            pausesEndedSession: work == nil && !preferences.reconnect
+            // Sidecar ends a session by itself when the iPad would be the only display.
+            pausesEndedSession: !isDisconnecting && (companion != nil || !Displays.monitors.isEmpty)
         )
         guard next != situation else { return }
         let isDisplayBack = next.isDisplayBack(since: situation)
@@ -253,6 +258,10 @@ final class SidecarLink {
     private func open(_ iPad: IPad) async throws {
         guard let sidecar else { return }
         situation.requested = nil
+        if let endedAt = situation.ended.removeValue(forKey: iPad.id) {
+            // A start fails while the iPad locks itself after the display was closed.
+            try await Task.sleep(until: endedAt + .seconds(1), clock: .continuous)
+        }
         wakeScreen()
         if Displays.monitors.isEmpty {
             // macOS refuses new displays for a moment while the screen wakes up.
@@ -264,7 +273,8 @@ final class SidecarLink {
         }
         // Sidecar can report success and still close the session a moment later.
         try await Task.sleep(for: .seconds(2))
-        guard sidecar.active == iPad.id else { throw LinkError.closedAtOnce }
+        refresh()
+        guard situation.active == iPad.id || situation.ended[iPad.id] != nil else { throw LinkError.closedAtOnce }
     }
 
     private func end(_ id: UUID) async {
@@ -276,6 +286,8 @@ final class SidecarLink {
             refresh()
             guard preferences.step(in: situation) == .disconnect(id) else { return }
         }
+        isDisconnecting = true
+        defer { isDisconnecting = false }
         do {
             try await sidecar.disconnect(id)
             log.notice("Disconnected")

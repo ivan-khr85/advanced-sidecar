@@ -13,7 +13,7 @@ static NSString *const otherID = @"FAKE-IPAD-2";
 
 // The app asks from several threads.
 static _Atomic(bool) isSeenOnUSB, isLocked, needsPasscode, isDisplay, isOther;
-static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow, isWiredOnly, isLying;
+static bool isCableIn, hasPasscode = true, wasLockedForHours, isSidecarSlow, isWiredOnly, isLying, isLockingItself;
 
 static void say(NSString *text) {
     NSDateFormatter *clock = [NSDateFormatter new];
@@ -83,6 +83,13 @@ static id configForDevice(id self, SEL _cmd, id device) { return [FakeConfig new
 
 static void connectToDevice(id self, SEL _cmd, id device, Completion completion) {
     say(@"asked to be a display");
+    if (isLockingItself) {
+        after(0.6, ^{
+            say(@"locks itself and doesn't answer");
+            completion([NSError errorWithDomain:@"SidecarErrorDomain" code:-101 userInfo:nil]);
+        });
+        return;
+    }
     after(isSidecarSlow ? 12 : 0.7, ^{
         display = makeDisplay();
         isDisplay = true;
@@ -330,6 +337,22 @@ static void unlockHidden(void) {
     after(0.35, ^{ [cable send:lockState]; });
 }
 
+/// Somebody closes the display on the iPad. A real one locked itself then, also when Face ID had opened it 11 s before.
+static void closeDisplay(bool locksItself) {
+    endDisplay();
+    if (!locksItself) return;
+    isLockingItself = true;
+    after(0.43, ^{
+        isLocked = true;
+        needsPasscode = hasPasscode;
+        [cable send:lockComplete];
+    });
+    after(0.54, ^{
+        [cable send:lockState];
+        isLockingItself = false;
+    });
+}
+
 static void lockMac(void) {
     void *login = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW);
     int32_t (*lockScreen)(void) = login ? dlsym(login, "SACLockScreenImmediate") : NULL;
@@ -366,7 +389,8 @@ static void start(void) {
     on(@"unlock", ^{ unlock(); });
     on(@"hidden-unlock", ^{ unlockHidden(); });
     on(@"false-unlock", ^{ say(@"an app sends lockstate"); [cable send:lockState]; });
-    on(@"end-display", ^{ endDisplay(); });
+    on(@"end-display", ^{ closeDisplay(isLocked); });
+    on(@"end-display-and-lock", ^{ closeDisplay(true); });
     on(@"lock-mac", ^{ lockMac(); });
     on(@"locked-for-hours", ^{ wasLockedForHours = true; });
     on(@"no-passcode", ^{ hasPasscode = false; });

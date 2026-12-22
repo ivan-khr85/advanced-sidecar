@@ -22,7 +22,7 @@ In the machine:
 
 ## Run the checks
 
-`~/fake-ipad/check.sh` takes about ten minutes. In both USB modes it locks the Mac and the iPad in different ways and looks whether the Mac opens or stays locked; then it checks when the display starts and ends. A case that fails prints what the iPad and the app did, in order.
+`~/fake-ipad/check.sh` takes about 12 minutes. In both USB modes it locks the Mac and the iPad in different ways and looks whether the Mac opens or stays locked; then it checks when the display starts and ends. A case that fails prints what the iPad and the app did, in order.
 
 ## Try something by hand
 
@@ -33,7 +33,7 @@ In the machine:
 | `plug`, `unplug` | the cable goes in or out |
 | `lock`, `unlock` | the iPad is locked with its button, or opened with Face ID |
 | `hidden-unlock`, `false-unlock` | the iPad is opened just after an app on it has sent the event of a lock, or an app only sends the event of an unlocking |
-| `end-display` | the display ends on the iPad |
+| `end-display`, `end-display-and-lock` | somebody closes the display on the iPad: an open one stays open, or locks itself as a real one does; a locked one always locks itself once more |
 | `lock-mac` | the Mac is locked |
 | `locked-for-hours` | the next time the cable goes into the locked iPad, it gives no data until it is unlocked |
 | `no-passcode`, `passcode` | the iPad has no passcode, or has one again |

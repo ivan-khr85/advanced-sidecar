@@ -7,7 +7,7 @@ struct LinkMenu: View {
     @AppStorage(Preferences.Key.iPad) private var chosenID = ""
     @AppStorage(Preferences.Key.iPadName) private var chosenName = ""
     @AppStorage(Preferences.Key.arrangement) private var arrangement = Preferences().arrangement
-    @AppStorage(Preferences.Key.reconnect) private var reconnect = Preferences().reconnect
+    @AppStorage(Preferences.Key.whenClosed) private var whenClosed = Preferences().whenClosed
     @AppStorage(Preferences.Key.openAtLogin) private var openAtLogin = Preferences().openAtLogin
 
     private var iPads: [IPad] { link.situation.iPads }
@@ -40,7 +40,11 @@ struct LinkMenu: View {
             Text("Main Display").tag(Arrangement.main)
             Text("Mirror of the Monitor").tag(Arrangement.mirror)
         }
-        Toggle("Reconnect If Interrupted on USB", isOn: $reconnect)
+        Picker("When Closed on the iPad", selection: $whenClosed) {
+            Text("Reopen When It Is Unlocked Again").tag(WhenClosed.unlock)
+            Text("Reopen at Once").tag(WhenClosed.atOnce)
+            Text("Stay Closed Until It Is Plugged In Again").tag(WhenClosed.plugIn)
+        }
         Toggle("Unlock the Mac with the iPad", isOn: unlocksMac)
             .disabled(!link.unlocksMac && link.situation.plugged.isEmpty)
         if link.unlocksMac, !link.mayType {

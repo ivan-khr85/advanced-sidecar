@@ -15,6 +15,14 @@ enum Arrangement: String, CaseIterable {
     case mirror
 }
 
+/// When a display that was closed on the iPad comes back while the cable is in.
+enum WhenClosed: String, CaseIterable {
+    /// When the iPad is locked and unlocked again.
+    case unlock
+    case atOnce
+    case plugIn
+}
+
 /// How the app behaves. The menu edits these values; `defaults write` works too.
 struct Preferences: Equatable {
     enum Key {
@@ -22,7 +30,7 @@ struct Preferences: Equatable {
         static let iPad = "iPad"
         static let iPadName = "iPadName"
         static let arrangement = "arrangement"
-        static let reconnect = "reconnect"
+        static let whenClosed = "whenClosed"
         static let openAtLogin = "openAtLogin"
     }
 
@@ -30,7 +38,7 @@ struct Preferences: Equatable {
     /// The only iPad to connect by itself; nil means any.
     var iPad: UUID?
     var arrangement = Arrangement.remembered
-    var reconnect = false
+    var whenClosed = WhenClosed.unlock
     var openAtLogin = false
 }
 
@@ -40,7 +48,16 @@ extension Preferences {
         mode = Mode(rawValue: value(Key.mode, "")) ?? mode
         iPad = UUID(uuidString: value(Key.iPad, ""))
         arrangement = Arrangement(rawValue: value(Key.arrangement, "")) ?? arrangement
-        reconnect = value(Key.reconnect, reconnect)
+        whenClosed = WhenClosed(rawValue: value(Key.whenClosed, "")) ?? whenClosed
         openAtLogin = value(Key.openAtLogin, openAtLogin)
+    }
+
+    /// Up to 0.2.2 a switch called Reconnect If Interrupted on USB reopened a closed display at once.
+    static func takeOverReconnect(in defaults: UserDefaults) {
+        guard let reconnect = defaults.object(forKey: "reconnect") as? Bool else { return }
+        if reconnect, defaults.object(forKey: Key.whenClosed) == nil {
+            defaults.set(WhenClosed.atOnce.rawValue, forKey: Key.whenClosed)
+        }
+        defaults.removeObject(forKey: "reconnect")
     }
 }

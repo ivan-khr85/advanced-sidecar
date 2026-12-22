@@ -8,7 +8,7 @@ struct Lock {
     static let closed = "com.apple.springboard.lockcomplete"
 
     private(set) var isLocked: Bool
-    private var closedAt: ContinuousClock.Instant?
+    private(set) var closedAt: ContinuousClock.Instant?
 
     init(isLocked: Bool) {
         self.isLocked = isLocked
@@ -106,6 +106,8 @@ struct UnlockedIPad: Sendable {
     /// A modified device can give the ID of any iPad, but macOS attaches and pairs it under its own.
     let isGenuine: Bool
     let byPasscode: Bool
+    /// When it was locked before that, if the app heard it.
+    let lockedAt: ContinuousClock.Instant?
 }
 
 extension AMDevice: @unchecked @retroactive Sendable {}
@@ -186,13 +188,17 @@ final class UnlockWatcher: Sendable {
         log.notice("Waiting for the iPad on USB to be unlocked, locked at first: \(wasLocked), now: \(isLocked), gives its own ID: \(isGenuine)")
         let wasUnlocked = wasLocked && !isLocked
         passcode.withLock { $0 = Passcode(isNeeded: isLocked, isOpen: wasUnlocked) }
-        if wasUnlocked { onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: true)) }
+        if wasUnlocked {
+            onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: true, lockedAt: nil))
+        }
         var lock = Lock(isLocked: isLocked)
         while let event = nextEvent(from: events) {
             if lock.opens(on: event) {
                 let isStillNeeded = needsPasscode(device)
                 let byPasscode = passcode.withLock { $0.wasGiven(isStillNeeded: isStillNeeded) }
-                onUnlock(UnlockedIPad(name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: byPasscode))
+                onUnlock(UnlockedIPad(
+                    name: name, hardwareID: hardwareID, isGenuine: isGenuine, byPasscode: byPasscode, lockedAt: lock.closedAt
+                ))
             } else if event == Lock.changed || event == Lock.closed {
                 let question = passcode.withLock {
                     // Lock.changed alone is no lock: after a plug-in it can belong to the unlocking noticed above.

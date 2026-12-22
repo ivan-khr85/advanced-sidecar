@@ -16,7 +16,7 @@ macOS can reconnect Sidecar by itself, but none of its settings depend on the ca
 | On USB, Then Stay on Wi-Fi | connects | stays connected over Wi-Fi |
 | Only When Asked | does nothing | stays connected over Wi-Fi |
 
-Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again. A session that you end on the iPad also comes back the next time you unlock the iPad on the cable.
+Connect in the menu works in every mode, with or without the cable. After Disconnect the iPad is left alone until you plug it in again. If you close the display on the iPad, you can use the iPad itself on the cable, and the display comes back when you lock the iPad and unlock it again. When Closed on the iPad in the menu changes that.
 
 When the Mac's screen goes to sleep, the iPad is a plain iPad too. Unlock the iPad on the cable or plug it in again, and the Mac wakes up with it.
 
@@ -26,7 +26,7 @@ The rest of the menu:
 
 - iPad: connect any iPad, or only the one you pick.
 - Use It As: where you arranged it in System Settings, the main display, or a mirror of the monitor.
-- Reconnect If Interrupted on USB: start again if the session ends while the cable is in. It is off by default, so a session you end on the iPad stays ended until you lock and unlock the iPad.
+- When Closed on the iPad: reopen the display when you lock the iPad and unlock it again, reopen it at once, or keep it closed until you plug the iPad in again. This is only about closing it yourself: macOS restores a broken connection on its own.
 - Unlock the Mac with the iPad: one Face ID for both, see below.
 - Open at Login.
 
@@ -101,7 +101,7 @@ defaults write io.github.ivan-khr85.advanced-sidecar mode manual
 | `mode` | `usb`, `usbThenWiFi`, `manual` | `usb` |
 | `iPad` | the ID that `defaults read` shows after you pick an iPad in the menu | any iPad |
 | `arrangement` | `remembered`, `main`, `mirror` | `remembered` |
-| `reconnect` | `-bool true`, `-bool false` | `false` |
+| `whenClosed` | `unlock`, `atOnce`, `plugIn` | `unlock` |
 | `openAtLogin` | `-bool true`, `-bool false` | `false` |
 
 The log: `log show --last 10m --info --predicate 'subsystem == "io.github.ivan-khr85.advanced-sidecar"'`

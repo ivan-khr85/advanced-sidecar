@@ -38,6 +38,14 @@ struct StepTests {
         #expect(Preferences().step(in: Situation(iPads: [plugged], paused: [plugged.id])) == .wait)
     }
 
+    @Test(arguments: [(WhenClosed.unlock, false), (.atOnce, true), (.plugIn, false)])
+    func reopensAClosedDisplayAtOnceOnlyIfAsked(whenClosed: WhenClosed, reopens: Bool) {
+        let closed = Situation(iPads: [plugged], ended: [plugged.id: .now])
+        let preferences = Preferences(whenClosed: whenClosed)
+        #expect(preferences.keepsClosed(plugged.id, in: closed) == !reopens)
+        #expect(preferences.step(in: closed) == (reopens ? .connect(plugged) : .wait))
+    }
+
     @Test(arguments: Mode.allCases)
     func disconnectsOnRequest(mode: Mode) {
         let situation = Situation(iPads: [plugged], active: plugged.id, cabled: true, paused: [plugged.id])
@@ -87,6 +95,7 @@ private extension Situation {
 
 struct SituationTests {
     let id = UUID()
+    let start = ContinuousClock.now
     var plugged: IPad { IPad(id: id, name: "iPad", onUSB: true) }
     var wireless: IPad { IPad(id: id, name: "iPad", onUSB: false) }
 
@@ -99,12 +108,39 @@ struct SituationTests {
     }
 
     @Test func pausesAnEndedSessionUntilTheNextPlugIn() {
-        let on = Situation().updated(iPads: [plugged], active: id, pausesEndedSession: true)
-        let ended = on.updated(iPads: [plugged], active: nil, pausesEndedSession: true)
-        #expect(ended.ended == [id])
+        let ended = session(lasting: .seconds(5))
+        #expect(ended.ended == [id: start + .seconds(5)])
         #expect(Preferences().step(in: ended) == .wait)
         #expect(ended.updated(iPads: [wireless], active: nil, pausesEndedSession: true).ended.isEmpty)
-        #expect(on.updated(iPads: [plugged], active: nil, pausesEndedSession: false).ended.isEmpty)
+        #expect(session(lasting: .seconds(5), pausesEndedSession: false).ended.isEmpty)
+    }
+
+    /// The iPad locks itself 0.4 s after the display is closed. Whoever wants to use the iPad itself has to unlock it
+    /// then, and that must not open the display again.
+    @Test(arguments: [(nil, false), (-60, false), (0.43, false), (5, true)])
+    func bringsAClosedDisplayBackOnlyAfterTheNextLock(lockedAfter seconds: Double?, comesBack: Bool) {
+        var situation = session(lasting: .seconds(5))
+        situation.unlock(id, lockedAt: seconds.map { start + .seconds(5 + $0) })
+        #expect(Preferences().step(in: situation) == (comesBack ? .connect(plugged) : .wait))
+    }
+
+    /// A real session that failed at once lasted 13 ms.
+    @Test(arguments: [(0.013, true), (1.2, false)])
+    func triesAgainOnlyIfNobodyCouldHaveClosedTheDisplay(lasting seconds: Double, triesAgain: Bool) {
+        #expect(Preferences().step(in: session(lasting: .seconds(seconds))) == (triesAgain ? .connect(plugged) : .wait))
+    }
+
+    /// Somebody can also start it in the Mac's own Screen Mirroring menu.
+    @Test func forgetsTheClosingWhenTheDisplayIsBack() {
+        let ended = session(lasting: .seconds(5))
+        #expect(ended.updated(iPads: [plugged], active: id, pausesEndedSession: true).ended.isEmpty)
+    }
+
+    @Test func measuresASessionFromItsStart() {
+        let on = Situation().updated(iPads: [plugged], active: id, pausesEndedSession: true, at: start)
+        let later = on.updated(iPads: [wireless], active: id, pausesEndedSession: true, at: start + .seconds(5))
+        #expect(later.activeSince == start)
+        #expect(later.updated(iPads: [wireless], active: nil, pausesEndedSession: true).activeSince == nil)
     }
 
     @Test func givesUpOnASilentIPadUntilTheNextPlugIn() {
@@ -144,9 +180,25 @@ struct SituationTests {
         #expect(asked.updated(iPads: [wireless], active: id, pausesEndedSession: true).paused == [id])
         #expect(asked.updated(iPads: [wireless], active: nil, pausesEndedSession: false).paused.isEmpty)
     }
+
+    /// The iPad on the cable was the display for this long.
+    private func session(lasting duration: Duration, pausesEndedSession: Bool = true) -> Situation {
+        Situation()
+            .updated(iPads: [plugged], active: id, pausesEndedSession: pausesEndedSession, at: start)
+            .updated(iPads: [plugged], active: nil, pausesEndedSession: pausesEndedSession, at: start + duration)
+    }
 }
 
 struct LockTests {
+    @Test func remembersTheLatestLock() {
+        let start = ContinuousClock.now
+        var lock = Lock(isLocked: true)
+        #expect(lock.closedAt == nil)
+        for seconds in [1, 9] { _ = lock.opens(on: Lock.closed, at: start + .seconds(seconds)) }
+        _ = lock.opens(on: Lock.changed, at: start + .seconds(12))
+        #expect(lock.closedAt == start + .seconds(9))
+    }
+
     /// What an iPad sent over USB when it was locked, woken up, unlocked and locked again.
     @Test func tellsUnlockingFromLocking() {
         let unlocks = unlocks([
@@ -383,7 +435,19 @@ struct PreferencesTests {
         defaults.set("usbThenWiFi", forKey: Preferences.Key.mode)
         defaults.set(iPad.uuidString, forKey: Preferences.Key.iPad)
         defaults.set("sideways", forKey: Preferences.Key.arrangement)
-        defaults.set(true, forKey: Preferences.Key.reconnect)
-        #expect(Preferences(defaults) == Preferences(mode: .usbThenWiFi, iPad: iPad, reconnect: true))
+        defaults.set("plugIn", forKey: Preferences.Key.whenClosed)
+        #expect(Preferences(defaults) == Preferences(mode: .usbThenWiFi, iPad: iPad, whenClosed: .plugIn))
+    }
+
+    @Test(arguments: [(true, nil, .atOnce), (false, nil, .unlock), (true, "plugIn", .plugIn), (nil, nil, .unlock)] as [(Bool?, String?, WhenClosed)])
+    func takesOverTheOldReconnectSwitch(reconnect: Bool?, chosen: String?, expected: WhenClosed) throws {
+        let name = "AdvancedSidecarTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(reconnect, forKey: "reconnect")
+        defaults.set(chosen, forKey: Preferences.Key.whenClosed)
+        for _ in 0..<2 { Preferences.takeOverReconnect(in: defaults) }
+        #expect(Preferences(defaults).whenClosed == expected)
+        #expect(defaults.object(forKey: "reconnect") == nil)
     }
 }

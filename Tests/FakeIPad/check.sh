@@ -28,6 +28,14 @@ screen() {
     esac
 }
 
+wait_until_display() {
+    local end=$((SECONDS + $1))
+    until [ "$(display)" = on ]; do
+        [ $SECONDS -lt $end ] || return 1
+        sleep 0.1
+    done
+}
+
 wait_until_open() {
     local end=$((SECONDS + $1))
     until [ "$(mac)" = open ]; do
@@ -99,8 +107,8 @@ for mode in usb usbThenWiFi; do
     begin; ipad lock-mac; ipad lock; sleep 1; open -a ScreenSaverEngine; sleep 4; ipad unlock
     opens "a screen saver is on"
 
-    begin; ipad lock-mac; ipad lock; sleep 1; ipad end-display; sleep 3; ipad unlock
-    opens "the display has ended while both were locked"
+    begin; ipad end-display; sleep 3; ipad lock-mac; ipad lock; sleep 2; ipad unlock
+    opens "the display had been closed on the iPad before both were locked"
 
     for pause in 0.6 1.5 4; do
         begin; ipad unplug; ipad lock; ipad lock-mac; sleep 4; ipad plug; sleep $pause; ipad unlock
@@ -130,8 +138,11 @@ for mode in usb usbThenWiFi; do
     stays_locked "the iPad has no passcode"
     ipad passcode
 
+    begin; ipad lock-mac; ipad lock; sleep 1; ipad end-display; sleep 1; ipad unlock
+    stays_locked "the display is closed on the locked iPad"
+
     # The display starts about 13 seconds after the unlocking, and stays_locked begins to look then.
-    begin; ipad slow-sidecar; ipad lock-mac; ipad lock; sleep 1; ipad end-display; sleep 3
+    begin; ipad slow-sidecar; ipad end-display; sleep 3; ipad lock-mac; ipad lock; sleep 2
     ipad unlock; sleep 3; ipad lock; sleep 10
     stays_locked "the iPad is locked again before the display starts"
     result on "$(display)" "and the display has started by then"
@@ -156,16 +167,43 @@ ipad wireless-too
 begin; ipad lock; sleep 1; ipad plug
 display_is on "starts on a locked iPad too"
 
-begin; ipad unlock; sleep 1; ipad end-display
-display_is off "stays off when it is ended on the iPad"
+begin; ipad unlock; sleep 1; ipad end-display-and-lock; sleep 1; ipad unlock
+display_is off "stays off when it is closed on the iPad, which locks itself then and is unlocked"
 
 begin; ipad lock; sleep 1; ipad unlock
-display_is on "comes back when that iPad is unlocked again"
+display_is on "comes back when that iPad is locked and unlocked"
 
-defaults write $app reconnect -bool true
+begin; ipad lock; sleep 1; ipad end-display; sleep 1; ipad unlock
+display_is off "stays off when it is closed on the locked iPad"
+
+begin; ipad lock; sleep 1; ipad unlock
+display_is on "comes back when that iPad is locked and unlocked again"
+
+# The app tries again 10 seconds after a failure.
+begin; ipad end-display; sleep 3; ipad lock; sleep 1; ipad unlock; wait_until_display 10; sleep 1.5; ipad end-display; sleep 8
+display_is off "stays off when it is closed as soon as it has started"
+
+begin; ipad lock; sleep 1; ipad unlock; wait_until_display 10; sleep 3; ipad lock-mac; ipad lock; sleep 2; ipad unlock; sleep 1; ipad end-display
+display_is off "stays off when it is closed while the Mac opens"
+
+begin; ipad lock; sleep 1; ipad unlock
+display_is on "comes back after that too"
+
+defaults write $app whenClosed plugIn
+begin; ipad end-display; sleep 3; ipad lock; sleep 1; ipad unlock
+display_is off "stays off with Stay Closed Until It Is Plugged In Again"
+
+begin; ipad unplug; sleep 2; ipad plug
+display_is on "comes back when it is plugged in again"
+
+defaults write $app whenClosed atOnce
 begin; ipad end-display
-display_is on "comes back by itself with Reconnect If Interrupted on USB"
-defaults delete $app reconnect
+display_is on "comes back by itself with Reopen at Once"
+
+begin; ipad lock; sleep 1; ipad end-display
+display_is on "comes back by itself on a locked iPad too"
+ipad unlock; sleep 1
+defaults delete $app whenClosed
 
 begin; ask disconnect; sleep 1; ipad lock; sleep 1; ipad unlock
 display_is off "doesn't come back after Disconnect, also when the iPad is unlocked"
