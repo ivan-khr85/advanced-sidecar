@@ -4,6 +4,12 @@
 
 Use an iPad as a monitor for your Mac over USB. Advanced Sidecar is a macOS menu bar app that starts Sidecar when you plug the iPad in, and gives you the plain iPad back when you unplug it. It works with a headless Mac mini too, without an HDMI dummy plug.
 
+```sh
+brew install ivan-khr85/tap/advanced-sidecar
+```
+
+For Apple silicon and macOS 26 or later. [Other ways to install](#install)
+
 ![An iPad as the Mac's display, with the Advanced Sidecar menu open](docs/ipad.jpg)
 
 macOS can reconnect Sidecar by itself, but none of its settings depend on the cable. I needed that for a Mac without a monitor: on USB the iPad is its screen, off USB the same iPad is a test device for development builds.
@@ -60,7 +66,9 @@ Good to know:
 
 You need a Mac with Apple silicon and macOS 26 or later, and an iPad that supports Sidecar and uses the same Apple Account. For macOS 15 or an Intel Mac there is [version 0.1.1](https://github.com/ivan-khr85/advanced-sidecar/releases/tag/v0.1.1).
 
-Download the dmg from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), open it, drag Advanced Sidecar to Applications and open it from there. I have used it with an iPad only on macOS 27.3 and iPadOS 27.3. On macOS 26.6 I have tested it in a virtual machine [with a fake iPad](Tests/FakeIPad/README.md).
+With [Homebrew](https://brew.sh), run `brew install ivan-khr85/tap/advanced-sidecar` and open Advanced Sidecar from Applications.
+
+Or download the dmg from the [latest release](https://github.com/ivan-khr85/advanced-sidecar/releases/latest), open it, drag Advanced Sidecar to Applications and open it from there. I have used it with an iPad only on macOS 27.3 and iPadOS 27.3. On macOS 26.6 I have tested it in a virtual machine [with a fake iPad](Tests/FakeIPad/README.md).
 
 Or build it yourself with Apple's Command Line Tools (`xcode-select --install`):
 
@@ -70,7 +78,7 @@ cd advanced-sidecar
 make install
 ```
 
-To remove it, turn off Unlock the Mac with the iPad and Open at Login, quit the app and delete it from `/Applications`.
+To remove it, turn off Unlock the Mac with the iPad and Open at Login, quit the app and delete it from `/Applications`. If you installed it with Homebrew, `brew uninstall --zap advanced-sidecar` deletes the app, its settings and the saved password.
 
 ## Start it from the iPad
 
